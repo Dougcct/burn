@@ -1,37 +1,49 @@
-//! Modulo principal da interface grafica nativa do Burn (`eframe::App`).
+//! Módulo principal da interface gráfica nativa do Burn (`eframe::App`).
 
 pub mod inspector;
 pub mod results_list;
 pub mod search_bar;
+pub mod settings_modal;
 pub mod theme;
 
 use crate::actions;
 use crate::cache;
 use crate::config::AppConfig;
+use crate::content_search::{self, ContentSearchEvent, ContentSearchHandle};
 use crate::drives;
-use crate::format::{format_count, is_previewable_text, read_text_preview};
+use crate::export::{self, ExportFormat};
+use crate::format::{
+    format_count, is_previewable_image, is_previewable_text, load_image_preview, read_text_preview,
+};
 use crate::indexer::{self, IndexEvent, IndexerHandle};
-use crate::model::{DriveInfo, FileCategory, FileEntry, SearchMatch, SortOrder};
+use crate::model::{
+    ContentSnippet, DateFilter, DriveInfo, FileCategory, FileEntry, SearchMatch, SortOrder,
+};
 use crate::query::ParsedQuery;
 use crate::search::{execute_search, SearchOptions};
-use crate::ui::inspector::{show_inspector, InspectorAction};
-use crate::ui::results_list::{show_results_list, RowAction};
+use crate::ui::inspector::{show_inspector, ImagePreviewState, InspectorAction};
+use crate::ui::results_list::{show_results_list, ResultsListProps, RowAction};
 use crate::ui::search_bar::{show_search_bar, SearchBarProps};
+use crate::ui::settings_modal::{show_settings_modal, SettingsModalState};
 use crate::ui::theme::{apply_theme, Palette};
 use egui::{Frame, Margin, RichText, Stroke};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PREVIEW_MAX_BYTES: usize = 16_384;
+const IMAGE_PREVIEW_MAX_BYTES: u64 = 20 * 1024 * 1024;
+const IMAGE_PREVIEW_MAX_DIM: u32 = 512;
 
-/// Estado completo da aplicacao desktop Burn.
+/// Estado completo da aplicação desktop Burn.
 pub struct BurnApp {
     config: AppConfig,
     drives: Vec<DriveInfo>,
-    /// Indice ativo pesquisavel em memoria.
+    /// Índice ativo pesquisável em memória.
     entries: Vec<FileEntry>,
-    /// Buffer temporario usado ao reindexar sem perder o indice ja carregado do cache.
+    /// Buffer temporário usado ao reindexar sem perder o índice já carregado do cache.
     staging_entries: Option<Vec<FileEntry>>,
     indexer: Option<IndexerHandle>,
     index_status_msg: String,
@@ -39,23 +51,37 @@ pub struct BurnApp {
     query_text: String,
     parsed_query: ParsedQuery,
     category: FileCategory,
+    date_filter: DateFilter,
     sort: SortOrder,
     matches: Vec<SearchMatch>,
     total_matched: usize,
     last_search_ms: f64,
     search_dirty: bool,
 
+    // Busca dentro do conteúdo dos arquivos (Grep)
+    content_query_text: String,
+    content_bar_open: bool,
+    content_handle: Option<ContentSearchHandle>,
+    content_snippets: HashMap<usize, ContentSnippet>,
+    content_matches: Vec<SearchMatch>,
+    content_status: String,
+    content_mode_active: bool,
+
     selected_pos: Option<usize>,
     preview_path: Option<String>,
-    preview_content: Option<Result<String, String>>,
+    text_preview: Option<Result<String, String>>,
+    image_preview: ImagePreviewState,
     focus_search_requested: bool,
 
+    show_favorites_bar: bool,
+    settings_modal: SettingsModalState,
+    last_exported_path: Option<String>,
     toast: Option<(String, bool, Instant)>,
 }
 
 impl BurnApp {
-    /// Inicializa o Burn carregando preferencias, unidades, cache binario e
-    /// disparando atualizacao em segundo plano.
+    /// Inicializa o Burn carregando preferências, unidades, cache binário e
+    /// disparando atualização em segundo plano.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = AppConfig::load();
         apply_theme(&cc.egui_ctx, config.dark_mode);
@@ -78,9 +104,11 @@ impl BurnApp {
             _ => (
                 Vec::with_capacity(64_000),
                 false,
-                "Iniciando indexacao rapida dos discos...".to_string(),
+                "Iniciando indexação rápida dos discos...".to_string(),
             ),
         };
+
+        let show_favorites_bar = !config.favorites.is_empty();
 
         let mut app = Self {
             config,
@@ -92,15 +120,27 @@ impl BurnApp {
             query_text: String::new(),
             parsed_query: ParsedQuery::default(),
             category: FileCategory::All,
+            date_filter: DateFilter::Any,
             sort: SortOrder::Relevance,
             matches: Vec::new(),
             total_matched: 0,
             last_search_ms: 0.0,
             search_dirty: true,
+            content_query_text: String::new(),
+            content_bar_open: false,
+            content_handle: None,
+            content_snippets: HashMap::new(),
+            content_matches: Vec::new(),
+            content_status: String::new(),
+            content_mode_active: false,
             selected_pos: None,
             preview_path: None,
-            preview_content: None,
+            text_preview: None,
+            image_preview: ImagePreviewState::None,
             focus_search_requested: true,
+            show_favorites_bar,
+            settings_modal: SettingsModalState::default(),
+            last_exported_path: None,
             toast: None,
         };
 
@@ -108,21 +148,28 @@ impl BurnApp {
         app
     }
 
-    /// Inicia (ou reinicia) a varredura paralela de todas as unidades ativas.
+    /// Inicia (ou reinicia) a varredura paralela das unidades ativas e pastas extras.
     fn start_reindex(&mut self, use_staging: bool) {
         if let Some(handle) = self.indexer.take() {
             handle.cancel();
         }
 
-        let roots: Vec<PathBuf> = self
+        let mut roots: Vec<PathBuf> = self
             .drives
             .iter()
             .filter(|d| d.enabled)
             .map(|d| PathBuf::from(&d.root))
             .collect();
 
+        for extra in &self.config.extra_roots {
+            let p = PathBuf::from(extra);
+            if p.is_dir() && !roots.iter().any(|r| r == &p) {
+                roots.push(p);
+            }
+        }
+
         if roots.is_empty() {
-            self.index_status_msg = "Nenhuma unidade selecionada para indexacao.".to_string();
+            self.index_status_msg = "Nenhuma unidade ou pasta selecionada.".to_string();
             return;
         }
 
@@ -197,12 +244,12 @@ impl BurnApp {
             let secs = elapsed_ms as f64 / 1000.0;
             if cancelled {
                 self.index_status_msg = format!(
-                    "Indexacao cancelada ({} itens em memoria).",
+                    "Indexação cancelada ({} itens em memória).",
                     format_count(self.entries.len())
                 );
             } else {
                 self.index_status_msg = format!(
-                    "Indice pronto: {} itens em {:.1}s",
+                    "Índice pronto: {} itens em {:.1}s",
                     format_count(total.max(self.entries.len())),
                     secs
                 );
@@ -211,7 +258,116 @@ impl BurnApp {
         }
     }
 
-    /// Persiste o cache binario em uma thread separada para nao travar a janela.
+    /// Consome resultados em streaming da busca por conteúdo (modo Grep).
+    fn poll_content_search(&mut self) {
+        let mut finished = None;
+        let mut added = false;
+
+        if let Some(handle) = &self.content_handle {
+            while let Ok(event) = handle.receiver.try_recv() {
+                match event {
+                    ContentSearchEvent::Found {
+                        entry_index,
+                        snippet,
+                    } => {
+                        let score = (snippet.match_count as i64) * 100;
+                        self.content_snippets.insert(entry_index, snippet);
+                        self.content_matches.push(SearchMatch { entry_index, score });
+                        added = true;
+                    }
+                    ContentSearchEvent::Progress { scanned, total } => {
+                        self.content_status = format!(
+                            "Lendo conteúdo: {}/{} arquivos ({} encontrados)...",
+                            format_count(scanned),
+                            format_count(total),
+                            self.content_matches.len()
+                        );
+                    }
+                    ContentSearchEvent::Finished {
+                        matched,
+                        scanned,
+                        elapsed_ms,
+                        cancelled,
+                    } => {
+                        finished = Some((matched, scanned, elapsed_ms, cancelled));
+                    }
+                }
+            }
+        }
+
+        if added {
+            self.total_matched = self.content_matches.len();
+            if self.selected_pos.is_none() && !self.content_matches.is_empty() {
+                self.selected_pos = Some(0);
+            }
+        }
+
+        if let Some((matched, scanned, elapsed_ms, cancelled)) = finished {
+            self.content_handle = None;
+            let secs = elapsed_ms as f64 / 1000.0;
+            self.last_search_ms = elapsed_ms as f64;
+            self.total_matched = matched;
+            self.content_status = if cancelled {
+                format!(
+                    "Busca por conteúdo cancelada ({} encontrados em {} arquivos lidos).",
+                    format_count(matched),
+                    format_count(scanned)
+                )
+            } else {
+                format!(
+                    "Conteúdo: {} arquivo(s) encontrado(s) em {} lidos ({:.2}s).",
+                    format_count(matched),
+                    format_count(scanned),
+                    secs
+                )
+            };
+        }
+    }
+
+    /// Dispara a varredura paralela de conteúdo sobre os candidatos atuais.
+    fn trigger_content_search(&mut self, needle: String) {
+        let trimmed = needle.trim().to_string();
+        if trimmed.is_empty() {
+            self.clear_content_search();
+            return;
+        }
+
+        if let Some(handle) = self.content_handle.take() {
+            handle.cancel();
+        }
+
+        // Garante que a lista de candidatos por nome/filtros está atualizada antes do grep.
+        self.refresh_filename_search();
+
+        let candidates: Vec<usize> = self.matches.iter().map(|m| m.entry_index).collect();
+        self.content_snippets.clear();
+        self.content_matches.clear();
+        self.content_mode_active = true;
+        self.selected_pos = None;
+        self.content_status = format!(
+            "Analisando conteúdo de até {} arquivos candidatos...",
+            format_count(candidates.len())
+        );
+
+        self.content_handle = Some(content_search::start_content_search(
+            &self.entries,
+            &candidates,
+            trimmed,
+        ));
+    }
+
+    fn clear_content_search(&mut self) {
+        if let Some(handle) = self.content_handle.take() {
+            handle.cancel();
+        }
+        self.content_mode_active = false;
+        self.content_snippets.clear();
+        self.content_matches.clear();
+        self.content_status.clear();
+        self.search_dirty = true;
+    }
+
+    /// Persiste o cache binário em uma thread separada para não travar a janela.
     fn save_cache_async(&self) {
         let snapshot = self.entries.clone();
         let path = AppConfig::cache_path();
@@ -220,12 +376,8 @@ impl BurnApp {
         });
     }
 
-    /// Reexecuta o motor de busca sempre que consulta, filtros ou indice mudarem.
-    fn refresh_search_if_dirty(&mut self) {
-        if !self.search_dirty {
-            return;
-        }
-        self.search_dirty = false;
+    /// Reexecuta o motor de busca por nome/metadados sempre que consulta ou filtros mudarem.
+    fn refresh_filename_search(&mut self) {
         self.parsed_query = ParsedQuery::parse(&self.query_text);
 
         let enabled_drives: Vec<char> = self
@@ -235,8 +387,15 @@ impl BurnApp {
             .map(|d| d.letter)
             .collect();
 
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+
         let options = SearchOptions {
             category: self.category,
+            date_filter: self.date_filter,
+            now_secs,
             enabled_drives,
             sort: self.sort,
             max_results: self.config.max_results,
@@ -256,18 +415,57 @@ impl BurnApp {
         } else {
             self.selected_pos = Some(0);
         }
-
-        self.sync_preview();
     }
 
-    /// Atualiza o cache de previa de texto quando o item selecionado muda.
-    fn sync_preview(&mut self) {
+    fn refresh_search_if_dirty(&mut self, ctx: &egui::Context) {
+        if !self.search_dirty {
+            return;
+        }
+        self.search_dirty = false;
+        self.refresh_filename_search();
+
+        // Se o usuário digitou `conteudo:termo` direto na barra principal, ativa grep automaticamente.
+        if let Some(inline_content) = self.parsed_query.content_query.clone() {
+            if inline_content != self.content_query_text || !self.content_mode_active {
+                self.content_query_text = inline_content.clone();
+                self.content_bar_open = true;
+                self.trigger_content_search(inline_content);
+            }
+        } else if self.content_mode_active && self.content_query_text.trim().is_empty() {
+            self.clear_content_search();
+        }
+
+        self.sync_preview(ctx);
+    }
+
+    fn active_matches(&self) -> &[SearchMatch] {
+        if self.content_mode_active {
+            &self.content_matches
+        } else {
+            &self.matches
+        }
+    }
+
+    fn selected_entry_index(&self) -> Option<usize> {
+        let pos = self.selected_pos?;
+        self.active_matches().get(pos).map(|m| m.entry_index)
+    }
+
+    fn selected_entry(&self) -> Option<&FileEntry> {
+        let idx = self.selected_entry_index()?;
+        self.entries.get(idx)
+    }
+
+    /// Atualiza o cache de prévia (imagem ou texto UTF-8) quando a seleção muda.
+    fn sync_preview(&mut self, ctx: &egui::Context) {
         let selected_info = self
             .selected_entry()
             .map(|entry| (entry.full_path(), entry.is_dir, entry.ext_lower.clone()));
+
         let Some((full_path, is_dir, ext_lower)) = selected_info else {
             self.preview_path = None;
-            self.preview_content = None;
+            self.text_preview = None;
+            self.image_preview = ImagePreviewState::None;
             return;
         };
 
@@ -276,20 +474,49 @@ impl BurnApp {
         }
 
         self.preview_path = Some(full_path.clone());
-        if !is_dir && is_previewable_text(&ext_lower) {
-            self.preview_content = Some(read_text_preview(
-                std::path::Path::new(&full_path),
-                PREVIEW_MAX_BYTES,
-            ));
-        } else {
-            self.preview_content = None;
+        self.text_preview = None;
+        self.image_preview = ImagePreviewState::None;
+
+        if is_dir {
+            return;
+        }
+
+        if is_previewable_image(&ext_lower) {
+            match load_image_preview(
+                Path::new(&full_path),
+                IMAGE_PREVIEW_MAX_BYTES,
+                IMAGE_PREVIEW_MAX_DIM,
+            ) {
+                Ok(loaded) => {
+                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                        [loaded.width, loaded.height],
+                        &loaded.rgba,
+                    );
+                    let texture = ctx.load_texture(
+                        format!("burn_img_preview_{full_path}"),
+                        color_img,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    self.image_preview = ImagePreviewState::Loaded {
+                        texture,
+                        orig_width: loaded.orig_width,
+                        orig_height: loaded.orig_height,
+                    };
+                }
+                Err(err) => {
+                    self.image_preview = ImagePreviewState::Error(err);
+                }
+            }
+        } else if is_previewable_text(&ext_lower) {
+            self.text_preview = Some(read_text_preview(Path::new(&full_path), PREVIEW_MAX_BYTES));
         }
     }
 
-    fn selected_entry(&self) -> Option<&FileEntry> {
-        let pos = self.selected_pos?;
-        let m = self.matches.get(pos)?;
-        self.entries.get(m.entry_index)
+    fn record_current_query_in_history(&mut self) {
+        if self.query_text.trim().len() >= 2 {
+            self.config.record_search(&self.query_text);
+            let _ = self.config.save();
+        }
     }
 
     fn set_toast(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -297,6 +524,10 @@ impl BurnApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.settings_modal.open {
+            return;
+        }
+
         let search_focused = ctx.memory(|m| m.has_focus(egui::Id::new("burn_main_search_input")));
         let (
             focus_search,
@@ -326,52 +557,53 @@ impl BurnApp {
             self.focus_search_requested = true;
         }
 
-        if clear_search && !self.query_text.is_empty() {
+        if clear_search && (!self.query_text.is_empty() || self.content_mode_active) {
             self.query_text.clear();
+            self.content_query_text.clear();
+            self.clear_content_search();
             self.search_dirty = true;
             self.focus_search_requested = true;
         }
 
-        if move_down && !self.matches.is_empty() {
+        let total = self.active_matches().len();
+        if move_down && total > 0 {
             let next = match self.selected_pos {
-                Some(pos) => (pos + 1).min(self.matches.len() - 1),
+                Some(pos) => (pos + 1).min(total - 1),
                 None => 0,
             };
             self.selected_pos = Some(next);
-            self.sync_preview();
+            self.sync_preview(ctx);
         }
 
-        if move_up && !self.matches.is_empty() {
+        if move_up && total > 0 {
             let prev = match self.selected_pos {
                 Some(pos) => pos.saturating_sub(1),
                 None => 0,
             };
             self.selected_pos = Some(prev);
-            self.sync_preview();
+            self.sync_preview(ctx);
         }
 
-        if open_selected {
+        if open_selected && !self.content_bar_open {
             if let Some(entry) = self.selected_entry() {
                 let path = entry.full_path();
-                if let Err(err) = actions::open_file(&path) {
-                    self.set_toast(err, true);
-                }
+                self.record_current_query_in_history();
+                self.execute_shell_open(&path);
             }
         }
 
         if reveal_selected {
             if let Some(entry) = self.selected_entry() {
                 let path = entry.full_path();
-                if let Err(err) = actions::reveal_in_explorer(&path) {
-                    self.set_toast(err, true);
-                }
+                self.record_current_query_in_history();
+                self.execute_shell_reveal(&path);
             }
         }
 
         if copy_selected {
             if let Some(entry) = self.selected_entry() {
                 let path = entry.full_path();
-                self.execute_copy_path(ctx, path);
+                self.execute_copy_text(ctx, path, "Caminho completo copiado!");
             }
         }
 
@@ -398,24 +630,65 @@ impl BurnApp {
         }
     }
 
-    fn execute_copy_path(&mut self, ctx: &egui::Context, path: String) {
-        ctx.copy_text(path);
-        self.set_toast("Caminho copiado para a area de transferencia!", false);
+    fn execute_open_vscode(&mut self, path: &str) {
+        if let Err(err) = actions::open_in_vscode(path) {
+            self.set_toast(err, true);
+        }
+    }
+
+    fn execute_open_terminal(&mut self, path: &str, is_dir: bool) {
+        if let Err(err) = actions::open_terminal_in_dir(path, is_dir) {
+            self.set_toast(err, true);
+        }
+    }
+
+    fn execute_copy_text(&mut self, ctx: &egui::Context, text: String, msg: &str) {
+        ctx.copy_text(text);
+        self.set_toast(msg, false);
+    }
+
+    fn execute_toggle_favorite(&mut self, entry_index: usize) {
+        if let Some(entry) = self.entries.get(entry_index).cloned() {
+            let added = self.config.toggle_favorite(&entry);
+            let _ = self.config.save();
+            if added {
+                self.show_favorites_bar = true;
+                self.set_toast(format!("★ '{}' fixado nos Favoritos!", entry.name), false);
+            } else {
+                self.set_toast(
+                    format!("'{}' removido dos Favoritos.", entry.name),
+                    false,
+                );
+            }
+        }
+    }
+
+    fn execute_export(&mut self, format: ExportFormat) {
+        let active = self.active_matches().to_vec();
+        match export::export_results(&self.entries, &active, &self.query_text, format) {
+            Ok(saved_path) => {
+                let path_str = saved_path.to_string_lossy().into_owned();
+                self.last_exported_path = Some(path_str.clone());
+                self.set_toast(format!("Exportado com sucesso: {path_str}"), false);
+            }
+            Err(err) => self.set_toast(err, true),
+        }
     }
 }
 
 impl eframe::App for BurnApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_indexer();
+        self.poll_content_search();
         self.handle_shortcuts(ctx);
-        self.refresh_search_if_dirty();
+        self.refresh_search_if_dirty(ctx);
 
-        // Mantem atualizacao suave enquanto indexa em segundo plano ou exibe toast.
-        if self.indexer.is_some() {
+        // Mantém atualização suave durante indexação, busca de conteúdo ou toast ativo.
+        if self.indexer.is_some() || self.content_handle.is_some() {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
         if let Some((_, _, created)) = &self.toast {
-            if created.elapsed() > Duration::from_secs(3) {
+            if created.elapsed() > Duration::from_secs(4) {
                 self.toast = None;
             } else {
                 ctx.request_repaint_after(Duration::from_millis(250));
@@ -424,7 +697,28 @@ impl eframe::App for BurnApp {
 
         let palette = Palette::for_mode(self.config.dark_mode);
 
-        // Painel Superior: Cabecalho + Busca + Filtros
+        // Modal de Configurações (quando aberto)
+        let settings_events =
+            show_settings_modal(ctx, &mut self.settings_modal, &mut self.config, palette);
+        if settings_events.clear_history {
+            self.config.recent_searches.clear();
+            let _ = self.config.save();
+        }
+        if settings_events.clear_cache {
+            let _ = fs::remove_file(AppConfig::cache_path());
+            self.set_toast("Cache de índice apagado.", false);
+        }
+        if settings_events.config_saved {
+            let _ = self.config.save();
+            self.search_dirty = true;
+            self.set_toast("Configurações salvas com sucesso!", false);
+        }
+        if settings_events.reindex_requested {
+            self.start_reindex(true);
+        }
+
+        // Painel Superior: Cabeçalho + Busca + Conteúdo + Filtros + Favoritos
+        let has_results = !self.active_matches().is_empty();
         egui::TopBottomPanel::top("burn_top_panel")
             .frame(
                 Frame::none()
@@ -437,13 +731,23 @@ impl eframe::App for BurnApp {
                     ui,
                     SearchBarProps {
                         query: &mut self.query_text,
+                        content_query: &mut self.content_query_text,
+                        content_bar_open: &mut self.content_bar_open,
+                        content_searching: self.content_handle.is_some(),
+                        content_status: &self.content_status,
                         category: &mut self.category,
+                        date_filter: &mut self.date_filter,
                         sort: &mut self.sort,
+                        view_mode: &mut self.config.view_mode,
                         drives: &mut self.drives,
+                        extra_roots_count: self.config.extra_roots.len(),
+                        recent_searches: &self.config.recent_searches,
+                        favorites: &self.config.favorites,
+                        show_favorites_bar: &mut self.show_favorites_bar,
                         dark_mode: self.config.dark_mode,
                         show_inspector: self.config.show_inspector,
-                        include_hidden: self.config.include_hidden,
                         is_indexing: self.indexer.is_some(),
+                        has_results,
                         focus_search_requested: &mut self.focus_search_requested,
                         palette,
                     },
@@ -451,6 +755,12 @@ impl eframe::App for BurnApp {
 
                 if events.query_changed || events.filters_changed {
                     self.search_dirty = true;
+                    if self.content_mode_active && self.content_query_text.trim().is_empty() {
+                        self.clear_content_search();
+                    }
+                }
+                if events.view_mode_changed {
+                    let _ = self.config.save();
                 }
                 if events.toggle_theme {
                     self.config.dark_mode = !self.config.dark_mode;
@@ -461,10 +771,9 @@ impl eframe::App for BurnApp {
                     self.config.show_inspector = !self.config.show_inspector;
                     let _ = self.config.save();
                 }
-                if events.toggle_hidden {
-                    self.config.include_hidden = !self.config.include_hidden;
-                    let _ = self.config.save();
-                    self.start_reindex(true);
+                if events.open_settings {
+                    self.settings_modal.open = true;
+                    self.settings_modal.feedback = None;
                 }
                 if events.request_reindex {
                     self.start_reindex(true);
@@ -482,9 +791,47 @@ impl eframe::App for BurnApp {
                         self.start_reindex(true);
                     }
                 }
+                if let Some(fmt) = events.export_format {
+                    self.execute_export(fmt);
+                }
+                if events.clear_history {
+                    self.config.recent_searches.clear();
+                    let _ = self.config.save();
+                    self.set_toast("Histórico de buscas limpo.", false);
+                }
+                if let Some(hist_query) = events.select_history_query {
+                    self.query_text = hist_query;
+                    self.search_dirty = true;
+                    self.focus_search_requested = true;
+                }
+                if events.trigger_content_search {
+                    let needle = self.content_query_text.clone();
+                    self.trigger_content_search(needle);
+                }
+                if events.cancel_content_search {
+                    if let Some(handle) = &self.content_handle {
+                        handle.cancel();
+                    }
+                }
+                if events.clear_content_search {
+                    self.clear_content_search();
+                }
+                if let Some(p) = events.open_favorite {
+                    self.execute_shell_open(&p);
+                }
+                if let Some(p) = events.reveal_favorite {
+                    self.execute_shell_reveal(&p);
+                }
+                if let Some(p) = events.remove_favorite {
+                    self.config.remove_favorite(&p);
+                    let _ = self.config.save();
+                    self.set_toast("Favorito removido.", false);
+                }
             });
 
         // Painel Inferior: Barra de Status e Desempenho
+        let active_len = self.active_matches().len();
+        let mut reveal_exported_path: Option<String> = None;
         egui::TopBottomPanel::bottom("burn_status_bar")
             .frame(
                 Frame::none()
@@ -494,7 +841,7 @@ impl eframe::App for BurnApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let status_color = if self.indexer.is_some() {
+                    let status_color = if self.indexer.is_some() || self.content_handle.is_some() {
                         palette.warning
                     } else {
                         palette.success
@@ -508,10 +855,10 @@ impl eframe::App for BurnApp {
                     ui.separator();
 
                     let latency_str = format!("{:.2}", self.last_search_ms).replace('.', ",");
-                    let results_summary = if self.total_matched > self.matches.len() {
+                    let results_summary = if self.total_matched > active_len {
                         format!(
                             "Exibindo {} de {} resultados em {} ms",
-                            format_count(self.matches.len()),
+                            format_count(active_len),
                             format_count(self.total_matched),
                             latency_str
                         )
@@ -536,6 +883,14 @@ impl eframe::App for BurnApp {
                             } else {
                                 palette.accent
                             };
+                            if let Some(exported) = &self.last_exported_path {
+                                if !*is_error
+                                    && toast_msg.starts_with("Exportado")
+                                    && ui.small_button("Abrir Pasta").clicked()
+                                {
+                                    reveal_exported_path = Some(exported.clone());
+                                }
+                            }
                             ui.label(
                                 RichText::new(toast_msg)
                                     .size(11.5)
@@ -545,7 +900,7 @@ impl eframe::App for BurnApp {
                         } else {
                             ui.label(
                                 RichText::new(
-                                    "Atalhos: Ctrl+F Buscar | Enter Abrir | Ctrl+Enter Explorer | F5 Reindexar",
+                                    "Botão direito: ações extras | Ctrl+F Buscar | Enter Abrir | Ctrl+Enter Explorer | F5 Reindexar",
                                 )
                                 .size(11.0)
                                 .color(palette.text_muted),
@@ -554,15 +909,18 @@ impl eframe::App for BurnApp {
                     });
                 });
             });
+        if let Some(exported) = reveal_exported_path {
+            self.execute_shell_reveal(&exported);
+        }
 
-        // Painel Lateral Direito: Detalhes e Previa Rapida
+        // Painel Lateral Direito: Detalhes, Ações Extras e Prévia (Imagem / Texto)
         if self.config.show_inspector {
             let mut inspector_action: Option<InspectorAction> = None;
             egui::SidePanel::right("burn_inspector_panel")
                 .resizable(true)
-                .default_width(340.0)
-                .min_width(260.0)
-                .max_width(520.0)
+                .default_width(350.0)
+                .min_width(270.0)
+                .max_width(540.0)
                 .frame(
                     Frame::none()
                         .fill(palette.bg_panel)
@@ -570,22 +928,55 @@ impl eframe::App for BurnApp {
                         .inner_margin(Margin::symmetric(12.0, 12.0)),
                 )
                 .show(ctx, |ui| {
-                    let entry = self.selected_entry();
-                    inspector_action =
-                        show_inspector(ui, entry, self.preview_content.as_ref(), palette);
+                    let selected_idx = self.selected_entry_index();
+                    let entry = selected_idx.and_then(|i| self.entries.get(i));
+                    let is_fav = entry
+                        .map(|e| self.config.is_favorite(&e.full_path()))
+                        .unwrap_or(false);
+                    let snippet = selected_idx.and_then(|i| self.content_snippets.get(&i));
+
+                    inspector_action = show_inspector(
+                        ui,
+                        entry,
+                        is_fav,
+                        snippet,
+                        self.text_preview.as_ref(),
+                        &self.image_preview,
+                        palette,
+                    );
                 });
 
             if let Some(act) = inspector_action {
                 match act {
-                    InspectorAction::Open(p) => self.execute_shell_open(&p),
-                    InspectorAction::Reveal(p) => self.execute_shell_reveal(&p),
+                    InspectorAction::Open(p) => {
+                        self.record_current_query_in_history();
+                        self.execute_shell_open(&p);
+                    }
+                    InspectorAction::Reveal(p) => {
+                        self.record_current_query_in_history();
+                        self.execute_shell_reveal(&p);
+                    }
                     InspectorAction::OpenParent(p) => self.execute_shell_parent(&p),
-                    InspectorAction::CopyPath(p) => self.execute_copy_path(ctx, p),
+                    InspectorAction::OpenInVsCode(p) => self.execute_open_vscode(&p),
+                    InspectorAction::OpenTerminal { path, is_dir } => {
+                        self.execute_open_terminal(&path, is_dir)
+                    }
+                    InspectorAction::CopyPath(p) => {
+                        self.execute_copy_text(ctx, p, "Caminho completo copiado!")
+                    }
+                    InspectorAction::CopyName(n) => {
+                        self.execute_copy_text(ctx, n, "Nome do arquivo copiado!")
+                    }
+                    InspectorAction::ToggleFavorite => {
+                        if let Some(idx) = self.selected_entry_index() {
+                            self.execute_toggle_favorite(idx);
+                        }
+                    }
                 }
             }
         }
 
-        // Painel Central: Lista Virtualizada de Resultados
+        // Painel Central: Lista Detalhada ou Tabela Compacta Virtualizada
         let mut row_action: Option<RowAction> = None;
         egui::CentralPanel::default()
             .frame(
@@ -597,14 +988,27 @@ impl eframe::App for BurnApp {
                 let mut highlight_tokens = self.parsed_query.tokens.clone();
                 highlight_tokens.extend(self.parsed_query.path_tokens.clone());
 
+                let matches_slice = if self.content_mode_active {
+                    &self.content_matches[..]
+                } else {
+                    &self.matches[..]
+                };
+                let fav_checker = |path: &str| self.config.is_favorite(path);
+
                 row_action = show_results_list(
                     ui,
-                    &self.entries,
-                    &self.matches,
-                    &highlight_tokens,
-                    self.selected_pos,
-                    palette,
-                    self.indexer.is_some(),
+                    ResultsListProps {
+                        entries: &self.entries,
+                        matches: matches_slice,
+                        content_snippets: &self.content_snippets,
+                        highlight_tokens: &highlight_tokens,
+                        selected_pos: self.selected_pos,
+                        view_mode: self.config.view_mode,
+                        favorites_lookup: &fav_checker,
+                        palette,
+                        is_indexing: self.indexer.is_some(),
+                        content_searching: self.content_handle.is_some(),
+                    },
                 );
             });
 
@@ -612,11 +1016,31 @@ impl eframe::App for BurnApp {
             match act {
                 RowAction::Select(pos) => {
                     self.selected_pos = Some(pos);
-                    self.sync_preview();
+                    self.sync_preview(ctx);
                 }
-                RowAction::Open(p) => self.execute_shell_open(&p),
-                RowAction::Reveal(p) => self.execute_shell_reveal(&p),
-                RowAction::CopyPath(p) => self.execute_copy_path(ctx, p),
+                RowAction::Open(p) => {
+                    self.record_current_query_in_history();
+                    self.execute_shell_open(&p);
+                }
+                RowAction::Reveal(p) => {
+                    self.record_current_query_in_history();
+                    self.execute_shell_reveal(&p);
+                }
+                RowAction::OpenParent(p) => self.execute_shell_parent(&p),
+                RowAction::OpenInVsCode(p) => self.execute_open_vscode(&p),
+                RowAction::OpenTerminal { path, is_dir } => {
+                    self.execute_open_terminal(&path, is_dir)
+                }
+                RowAction::CopyPath(p) => {
+                    self.execute_copy_text(ctx, p, "Caminho completo copiado!")
+                }
+                RowAction::CopyName(n) => {
+                    self.execute_copy_text(ctx, n, "Nome do arquivo copiado!")
+                }
+                RowAction::CopyParentDir(d) => {
+                    self.execute_copy_text(ctx, d, "Caminho da pasta copiado!")
+                }
+                RowAction::ToggleFavorite(entry_idx) => self.execute_toggle_favorite(entry_idx),
             }
         }
     }

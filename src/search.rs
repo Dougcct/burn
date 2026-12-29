@@ -4,10 +4,10 @@
 //! milhares de arquivos utilizando paralelismo automatico via `rayon` e alocacao
 //! minima por item avaliado.
 
-use crate::model::{FileCategory, FileEntry, SearchMatch, SortOrder};
+use crate::model::{DateFilter, FileCategory, FileEntry, SearchMatch, SortOrder};
 use crate::query::ParsedQuery;
 use rayon::prelude::*;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Limiar de entradas a partir do qual o motor ativa paralelismo com `rayon`.
 const PARALLEL_THRESHOLD: usize = 15_000;
@@ -17,6 +17,10 @@ const PARALLEL_THRESHOLD: usize = 15_000;
 pub struct SearchOptions {
     /// Categoria selecionada nos chips rapidos (`FileCategory::All` nao restringe).
     pub category: FileCategory,
+    /// Filtro de data selecionado na interface.
+    pub date_filter: DateFilter,
+    /// Timestamp UNIX de referencia para filtros de data.
+    pub now_secs: i64,
     /// Unidades habilitadas na interface (se vazio, considera todas).
     pub enabled_drives: Vec<char>,
     /// Criterio de ordenacao dos resultados.
@@ -27,8 +31,14 @@ pub struct SearchOptions {
 
 impl Default for SearchOptions {
     fn default() -> Self {
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
         Self {
             category: FileCategory::All,
+            date_filter: DateFilter::Any,
+            now_secs,
             enabled_drives: Vec::new(),
             sort: SortOrder::Relevance,
             max_results: 2_500,
@@ -55,13 +65,15 @@ pub fn execute_search(
     options: &SearchOptions,
 ) -> SearchResponse {
     let start = Instant::now();
+    let effective_date_filter = query.date_filter.unwrap_or(options.date_filter);
+    let min_modified = effective_date_filter.min_timestamp_secs(options.now_secs);
 
     let mut matches: Vec<SearchMatch> = if entries.len() >= PARALLEL_THRESHOLD {
         entries
             .par_iter()
             .enumerate()
             .filter_map(|(idx, entry)| {
-                score_entry(entry, query, options).map(|score| SearchMatch {
+                score_entry(entry, query, options, min_modified).map(|score| SearchMatch {
                     entry_index: idx,
                     score,
                 })
@@ -72,7 +84,7 @@ pub fn execute_search(
             .iter()
             .enumerate()
             .filter_map(|(idx, entry)| {
-                score_entry(entry, query, options).map(|score| SearchMatch {
+                score_entry(entry, query, options, min_modified).map(|score| SearchMatch {
                     entry_index: idx,
                     score,
                 })
@@ -85,13 +97,11 @@ pub fn execute_search(
     match options.sort {
         SortOrder::Relevance => {
             matches.sort_unstable_by(|a, b| {
-                b.score
-                    .cmp(&a.score)
-                    .then_with(|| {
-                        entries[a.entry_index]
-                            .name_lower
-                            .cmp(&entries[b.entry_index].name_lower)
-                    })
+                b.score.cmp(&a.score).then_with(|| {
+                    entries[a.entry_index]
+                        .name_lower
+                        .cmp(&entries[b.entry_index].name_lower)
+                })
             });
         }
         SortOrder::NameAsc => {
@@ -139,12 +149,25 @@ pub fn execute_search(
 }
 
 /// Avalia se um `FileEntry` satisfaz todos os filtros e calcula sua pontuacao.
-fn score_entry(entry: &FileEntry, query: &ParsedQuery, options: &SearchOptions) -> Option<i64> {
-    if !options.enabled_drives.is_empty() && !options.enabled_drives.contains(&entry.drive) {
+fn score_entry(
+    entry: &FileEntry,
+    query: &ParsedQuery,
+    options: &SearchOptions,
+    min_modified: Option<i64>,
+) -> Option<i64> {
+    if !options.enabled_drives.is_empty()
+        && entry.drive != '/'
+        && !options.enabled_drives.contains(&entry.drive)
+    {
         return None;
     }
     if options.category != FileCategory::All && entry.category != options.category {
         return None;
+    }
+    if let Some(min_ts) = min_modified {
+        if entry.modified_secs < min_ts {
+            return None;
+        }
     }
     if query.only_dirs && !entry.is_dir {
         return None;
@@ -403,6 +426,19 @@ mod tests {
             entries[resp.matches[0].entry_index].name,
             "relatorio_financeiro_2026.xlsx"
         );
+    }
+
+    #[test]
+    fn filters_by_date_range() {
+        let entries = sample_entries();
+        let query = ParsedQuery::parse("relatorio data:7d");
+        let opts = SearchOptions {
+            now_secs: 1_767_000_000,
+            ..Default::default()
+        };
+        let resp = execute_search(&entries, &query, &opts);
+        // backup_relatorio_antigo.zip (1_760_000_000) deve ser excluido
+        assert_eq!(resp.total_matched, 2);
     }
 
     #[test]

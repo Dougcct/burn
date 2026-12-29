@@ -8,6 +8,10 @@
 //! - `file:` / `arquivo:` (apenas arquivos)
 //! - `path:financeiro` (filtra por trecho do caminho)
 //! - `>10mb` / `<500kb` (filtra por tamanho minimo/maximo)
+//! - `data:hoje`, `data:7d`, `data:30d`, `data:ano` (filtro de data)
+//! - `conteudo:termo` ou `content:termo` (busca dentro do conteudo de arquivos de texto)
+
+use crate::model::DateFilter;
 
 /// Consulta ja analisada e normalizada pronta para o motor de busca.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +32,10 @@ pub struct ParsedQuery {
     pub max_size: Option<u64>,
     /// Trechos que devem constar no caminho completo (logica AND).
     pub path_tokens: Vec<String>,
+    /// Filtro de data especificado diretamente na consulta (sobrescreve o filtro da barra).
+    pub date_filter: Option<DateFilter>,
+    /// Termo para busca dentro do conteudo dos arquivos de texto.
+    pub content_query: Option<String>,
 }
 
 impl ParsedQuery {
@@ -86,6 +94,29 @@ impl ParsedQuery {
             }
 
             if let Some(rest) = lower
+                .strip_prefix("data:")
+                .or_else(|| lower.strip_prefix("date:"))
+            {
+                if let Some(df) = parse_date_filter_literal(rest) {
+                    parsed.date_filter = Some(df);
+                    continue;
+                }
+            }
+
+            if let Some(rest) = lower
+                .strip_prefix("conteudo:")
+                .or_else(|| lower.strip_prefix("conteúdo:"))
+                .or_else(|| lower.strip_prefix("content:"))
+                .or_else(|| lower.strip_prefix("grep:"))
+            {
+                let clean = rest.trim();
+                if !clean.is_empty() {
+                    parsed.content_query = Some(clean.to_string());
+                }
+                continue;
+            }
+
+            if let Some(rest) = lower
                 .strip_prefix("path:")
                 .or_else(|| lower.strip_prefix("caminho:"))
                 .or_else(|| lower.strip_prefix("pasta:"))
@@ -132,6 +163,19 @@ impl ParsedQuery {
             && self.min_size.is_none()
             && self.max_size.is_none()
             && self.path_tokens.is_empty()
+            && self.date_filter.is_none()
+            && self.content_query.is_none()
+    }
+}
+
+fn parse_date_filter_literal(raw: &str) -> Option<DateFilter> {
+    match raw.trim() {
+        "hoje" | "today" | "1d" => Some(DateFilter::Today),
+        "7d" | "semana" | "week" => Some(DateFilter::Last7Days),
+        "30d" | "mes" | "mês" | "month" => Some(DateFilter::Last30Days),
+        "ano" | "year" | "365d" => Some(DateFilter::ThisYear),
+        "all" | "todas" | "qualquer" => Some(DateFilter::Any),
+        _ => None,
     }
 }
 
@@ -195,7 +239,9 @@ mod tests {
 
     #[test]
     fn parses_combined_query_operators() {
-        let q = ParsedQuery::parse(r#""relatorio anual" 2026 ext:pdf,docx d: >2mb <50mb file:"#);
+        let q = ParsedQuery::parse(
+            r#""relatorio anual" 2026 ext:pdf,docx d: >2mb <50mb file: data:7d conteudo:"select *""#,
+        );
         assert_eq!(q.tokens, vec!["relatorio anual", "2026"]);
         assert_eq!(q.extensions, vec!["pdf", "docx"]);
         assert_eq!(q.drives, vec!['D']);
@@ -203,18 +249,24 @@ mod tests {
         assert_eq!(q.max_size, Some(50 * 1024 * 1024));
         assert!(q.only_files);
         assert!(!q.only_dirs);
+        assert_eq!(q.date_filter, Some(DateFilter::Last7Days));
+        assert_eq!(q.content_query.as_deref(), Some("select *"));
     }
 
     #[test]
     fn parses_wildcard_extension_and_path() {
-        let q = ParsedQuery::parse("*.xlsx path:financeiro/2026");
+        let q = ParsedQuery::parse("*.xlsx path:financeiro/2026 data:hoje");
         assert_eq!(q.extensions, vec!["xlsx"]);
         assert_eq!(q.path_tokens, vec!["financeiro\\2026"]);
+        assert_eq!(q.date_filter, Some(DateFilter::Today));
     }
 
     #[test]
     fn parses_size_literals_with_comma() {
-        assert_eq!(parse_size_literal("1,5mb"), Some((1.5 * 1024.0 * 1024.0) as u64));
+        assert_eq!(
+            parse_size_literal("1,5mb"),
+            Some((1.5 * 1024.0 * 1024.0) as u64)
+        );
         assert_eq!(parse_size_literal("512b"), Some(512));
         assert_eq!(parse_size_literal("invalido"), None);
     }

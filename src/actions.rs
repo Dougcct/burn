@@ -1,4 +1,5 @@
-//! Acoes nativas do Shell do Windows (abrir arquivo, revelar no Explorer, abrir pasta).
+//! Acoes nativas do Shell do Windows (abrir arquivo, revelar no Explorer,
+//! abrir pasta pai, abrir no VS Code e abrir Terminal na pasta).
 
 #[cfg(target_os = "windows")]
 use std::path::Path;
@@ -23,7 +24,7 @@ pub fn open_file(path: &str) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = path;
-        Err("Abertura nativa disponivel apenas no Windows.".to_string())
+        Err("Abertura nativa disponível apenas no Windows.".to_string())
     }
 }
 
@@ -42,7 +43,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = path;
-        Err("Windows Explorer disponivel apenas no Windows.".to_string())
+        Err("Windows Explorer disponível apenas no Windows.".to_string())
     }
 }
 
@@ -63,6 +64,64 @@ pub fn open_parent_folder(path: &str) -> Result<(), String> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = path;
-        Err("Windows Explorer disponivel apenas no Windows.".to_string())
+        Err("Windows Explorer disponível apenas no Windows.".to_string())
+    }
+}
+
+/// Abre o arquivo ou pasta diretamente no Visual Studio Code (`code`).
+pub fn open_in_vscode(path: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("cmd")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["/C", "code", path])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Não foi possível abrir no VS Code: {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+        Err("Abertura no VS Code disponível apenas no Windows.".to_string())
+    }
+}
+
+/// Abre o Windows Terminal (ou PowerShell como fallback) no diretorio informado.
+pub fn open_terminal_in_dir(path: &str, is_dir: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let target_dir = if is_dir {
+            path
+        } else {
+            Path::new(path)
+                .parent()
+                .and_then(|p| p.to_str())
+                .unwrap_or(path)
+        };
+
+        if Command::new("wt.exe")
+            .args(["-d", target_dir])
+            .spawn()
+            .is_ok()
+        {
+            return Ok(());
+        }
+
+        let escaped = target_dir.replace('\'', "''");
+        Command::new("powershell.exe")
+            .args([
+                "-NoExit",
+                "-Command",
+                &format!("Set-Location -LiteralPath '{escaped}'"),
+            ])
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Não foi possível abrir o Terminal em '{target_dir}': {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (path, is_dir);
+        Err("Terminal nativo disponível apenas no Windows.".to_string())
     }
 }

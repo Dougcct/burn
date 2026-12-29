@@ -1,9 +1,24 @@
-//! Utilitarios de formatacao amigavel (PT-BR) e leitura segura de previa de texto.
+//! Utilitarios de formatacao amigavel (PT-BR) e leitura segura de previas (texto e imagem).
 
 use chrono::{DateTime, Local};
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
+
+/// Miniatura RGBA decodificada em memoria para exibicao no painel Inspector.
+#[derive(Debug, Clone)]
+pub struct LoadedImagePreview {
+    /// Largura da miniatura redimensionada.
+    pub width: usize,
+    /// Altura da miniatura redimensionada.
+    pub height: usize,
+    /// Largura original do arquivo de imagem.
+    pub orig_width: u32,
+    /// Altura original do arquivo de imagem.
+    pub orig_height: u32,
+    /// Pixels em formato RGBA8.
+    pub rgba: Vec<u8>,
+}
 
 /// Formata um tamanho em bytes para exibicao legivel (ex.: `14,2 MB`).
 pub fn format_size(bytes: u64) -> String {
@@ -95,25 +110,70 @@ pub fn is_previewable_text(ext_lower: &str) -> bool {
     )
 }
 
+/// Verifica se uma extensao em minusculas suporta pre-visualizacao visual de imagem.
+pub fn is_previewable_image(ext_lower: &str) -> bool {
+    matches!(
+        ext_lower,
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "ico"
+    )
+}
+
 /// Le com seguranca ate `max_bytes` do inicio de um arquivo de texto para previa no painel.
 pub fn read_text_preview(path: &Path, max_bytes: usize) -> Result<String, String> {
-    let file = File::open(path).map_err(|e| format!("Nao foi possivel ler o arquivo: {e}"))?;
+    let file = File::open(path).map_err(|e| format!("Não foi possível ler o arquivo: {e}"))?;
     let mut buf = Vec::with_capacity(max_bytes.min(16_384));
     let mut limited = file.take(max_bytes as u64);
     limited
         .read_to_end(&mut buf)
-        .map_err(|e| format!("Erro ao ler conteudo: {e}"))?;
+        .map_err(|e| format!("Erro ao ler conteúdo: {e}"))?;
 
     // Evita exibir arquivos binarios disfarcados como texto.
     if buf.iter().take(512).any(|&b| b == 0) {
-        return Err("Arquivo binario (previa de texto indisponivel).".to_string());
+        return Err("Arquivo binário (prévia de texto indisponível).".to_string());
     }
 
     let mut text = String::from_utf8_lossy(&buf).into_owned();
     if buf.len() >= max_bytes {
-        text.push_str("\n\n... [previa truncada para manter desempenho instantaneo]");
+        text.push_str("\n\n... [prévia truncada para manter desempenho instantâneo]");
     }
     Ok(text)
+}
+
+/// Decodifica uma imagem de forma segura e redimensiona para miniatura leve (`max_dim`).
+pub fn load_image_preview(
+    path: &Path,
+    max_file_bytes: u64,
+    max_dim: u32,
+) -> Result<LoadedImagePreview, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("Erro ao acessar imagem: {e}"))?;
+    if meta.len() > max_file_bytes {
+        return Err(format!(
+            "Imagem muito grande para prévia ({} > {}).",
+            format_size(meta.len()),
+            format_size(max_file_bytes)
+        ));
+    }
+
+    let img = image::open(path).map_err(|e| format!("Não foi possível decodificar a imagem: {e}"))?;
+    let orig_width = img.width();
+    let orig_height = img.height();
+
+    let thumb = if orig_width > max_dim || orig_height > max_dim {
+        img.thumbnail(max_dim, max_dim)
+    } else {
+        img
+    };
+
+    let rgba_img = thumb.to_rgba8();
+    let (w, h) = rgba_img.dimensions();
+
+    Ok(LoadedImagePreview {
+        width: w as usize,
+        height: h as usize,
+        orig_width,
+        orig_height,
+        rgba: rgba_img.into_raw(),
+    })
 }
 
 #[cfg(test)]
@@ -139,5 +199,13 @@ mod tests {
     #[test]
     fn handles_zero_timestamp() {
         assert_eq!(format_timestamp(0), "-");
+    }
+
+    #[test]
+    fn detects_previewable_images() {
+        assert!(is_previewable_image("png"));
+        assert!(is_previewable_image("jpg"));
+        assert!(is_previewable_image("webp"));
+        assert!(!is_previewable_image("pdf"));
     }
 }

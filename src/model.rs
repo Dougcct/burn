@@ -3,6 +3,7 @@
 //! Define as estruturas leves otimizadas para armazenamento em memoria de
 //! centenas de milhares de arquivos e pastas indexados no Windows.
 
+use chrono::{Datelike, Local, TimeZone};
 use serde::{Deserialize, Serialize};
 
 /// Categorias visuais e de filtragem rapida de arquivos.
@@ -56,7 +57,7 @@ impl FileCategory {
         }
     }
 
-    /// Rotulo amigavel em portugues para exibicao na interface.
+    /// Rotulo amigavel em portugues (PT-BR) para exibicao na interface.
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "Todos",
@@ -64,10 +65,10 @@ impl FileCategory {
             Self::Document => "Documentos",
             Self::Spreadsheet => "Planilhas",
             Self::Image => "Imagens",
-            Self::Video => "Videos",
-            Self::Audio => "Audio",
-            Self::Code => "Codigo",
-            Self::Executable => "Executaveis",
+            Self::Video => "Vídeos",
+            Self::Audio => "Áudio",
+            Self::Code => "Código",
+            Self::Executable => "Executáveis",
             Self::Archive => "Compactados",
             Self::Other => "Outros",
         }
@@ -107,6 +108,100 @@ impl FileCategory {
     }
 }
 
+/// Filtro rapido por data da ultima modificacao do arquivo.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DateFilter {
+    /// Qualquer data (sem restricao).
+    #[default]
+    Any,
+    /// Modificados hoje (desde 00:00 no horario local).
+    Today,
+    /// Modificados nos ultimos 7 dias.
+    Last7Days,
+    /// Modificados nos ultimos 30 dias.
+    Last30Days,
+    /// Modificados no ano corrente.
+    ThisYear,
+}
+
+impl DateFilter {
+    /// Rotulo amigavel em portugues (PT-BR).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Qualquer data",
+            Self::Today => "Hoje",
+            Self::Last7Days => "Últimos 7 dias",
+            Self::Last30Days => "Últimos 30 dias",
+            Self::ThisYear => "Este ano",
+        }
+    }
+
+    /// Lista completa de filtros de data disponiveis na interface.
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::Any,
+            Self::Today,
+            Self::Last7Days,
+            Self::Last30Days,
+            Self::ThisYear,
+        ]
+    }
+
+    /// Calcula o timestamp UNIX minimo aceito para o filtro relativo a `now_secs`.
+    pub fn min_timestamp_secs(self, now_secs: i64) -> Option<i64> {
+        match self {
+            Self::Any => None,
+            Self::Today => {
+                let dt = Local.timestamp_opt(now_secs, 0).single()?;
+                let start = Local
+                    .with_ymd_and_hms(dt.year(), dt.month(), dt.day(), 0, 0, 0)
+                    .earliest()?;
+                Some(start.timestamp())
+            }
+            Self::Last7Days => Some(now_secs.saturating_sub(7 * 86_400)),
+            Self::Last30Days => Some(now_secs.saturating_sub(30 * 86_400)),
+            Self::ThisYear => {
+                let dt = Local.timestamp_opt(now_secs, 0).single()?;
+                let start = Local
+                    .with_ymd_and_hms(dt.year(), 1, 1, 0, 0, 0)
+                    .earliest()?;
+                Some(start.timestamp())
+            }
+        }
+    }
+}
+
+/// Modo de exibicao dos resultados na area principal.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewMode {
+    /// Lista detalhada em 2 linhas por item (nome destacado + caminho + acoes inline).
+    #[default]
+    Detailed,
+    /// Tabela compacta em 1 linha com colunas alinhadas (Tipo | Nome | Caminho | Tamanho | Data).
+    CompactTable,
+}
+
+impl ViewMode {
+    /// Rotulo amigavel em portugues.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Detailed => "Lista",
+            Self::CompactTable => "Tabela",
+        }
+    }
+}
+
+/// Item fixado pelo usuario na barra de favoritos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedItem {
+    /// Caminho completo do arquivo ou pasta.
+    pub path: String,
+    /// Nome de exibicao amigavel.
+    pub name: String,
+    /// Indica se o favorito e um diretorio.
+    pub is_dir: bool,
+}
+
 /// Tipo de unidade logica detectada no sistema operacional.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DriveKind {
@@ -129,7 +224,7 @@ impl DriveKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Fixed => "Disco Local",
-            Self::Removable => "Removivel",
+            Self::Removable => "Removível",
             Self::Network => "Rede",
             Self::CdRom => "CD/DVD",
             Self::RamDisk => "RAM Disk",
@@ -271,10 +366,10 @@ pub enum SortOrder {
 }
 
 impl SortOrder {
-    /// Rotulo amigavel em portugues.
+    /// Rotulo amigavel em portugues (PT-BR).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Relevance => "Relevancia",
+            Self::Relevance => "Relevância",
             Self::NameAsc => "Nome (A-Z)",
             Self::NameDesc => "Nome (Z-A)",
             Self::SizeDesc => "Maior tamanho",
@@ -301,6 +396,17 @@ pub struct SearchMatch {
     pub entry_index: usize,
     /// Pontuacao calculada pelo motor de relevancia.
     pub score: i64,
+}
+
+/// Trecho encontrado durante a busca dentro do conteudo de um arquivo de texto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentSnippet {
+    /// Numero da primeira linha onde o termo foi localizado (1-indexado).
+    pub line_number: usize,
+    /// Trecho resumido da linha encontrada.
+    pub snippet: String,
+    /// Quantidade total de linhas com ocorrencia no arquivo.
+    pub match_count: usize,
 }
 
 #[cfg(test)]
@@ -337,5 +443,17 @@ mod tests {
         let dotfile = FileEntry::from_parts(".gitignore".into(), "A:\\Burn".into(), 120, 0, false);
         assert_eq!(dotfile.ext_lower, "");
         assert_eq!(dotfile.category, FileCategory::Other);
+    }
+
+    #[test]
+    fn date_filter_computes_monotonic_cutoffs() {
+        let now = 1_767_000_000; // Dez/2025-2026
+        assert!(DateFilter::Any.min_timestamp_secs(now).is_none());
+        let today = DateFilter::Today.min_timestamp_secs(now).unwrap();
+        let d7 = DateFilter::Last7Days.min_timestamp_secs(now).unwrap();
+        let d30 = DateFilter::Last30Days.min_timestamp_secs(now).unwrap();
+        assert!(today <= now);
+        assert!(d7 < now);
+        assert!(d30 < d7);
     }
 }

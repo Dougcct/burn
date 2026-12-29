@@ -7,7 +7,9 @@
 pub mod actions;
 pub mod cache;
 pub mod config;
+pub mod content_search;
 pub mod drives;
+pub mod export;
 pub mod format;
 pub mod indexer;
 pub mod model;

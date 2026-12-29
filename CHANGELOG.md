@@ -4,6 +4,19 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.1.0] - 2026-12-29
+
+### Adicionado
+- **Busca dentro do Conteúdo (Modo Grep):** novo motor paralelo (`src/content_search.rs`) para pesquisar texto dentro de arquivos `.txt`, `.sql`, `.csv`, `.log`, `.json`, `.md` e código-fonte via barra dedicada **Conteúdo** ou operador `conteudo:termo`, exibindo linha e trecho encontrado.
+- **Prévia Visual de Imagens:** renderização segura de miniaturas (`PNG`, `JPG`, `JPEG`, `WEBP`, `BMP`, `GIF`, `ICO`) com resolução original no painel lateral Inspector (via `image` em Rust puro).
+- **Modo Tabela Compacta vs Lista Detalhada:** alternância em 1 clique entre visualização em 2 linhas e tabela compacta em colunas (`TIPO | NOME | CAMINHO | TAMANHO | MODIFICADO`) virtualizada a 60 FPS.
+- **Filtro Rápido por Data de Modificação:** seletor `Hoje`, `Últimos 7 dias`, `Últimos 30 dias`, `Este ano` e operadores `data:hoje`, `data:7d`, `data:30d`, `data:ano`.
+- **Histórico de Buscas Recentes e Barra de Favoritos (★):** menu de últimas 15 consultas e barra expansível de arquivos/pastas fixados persistidos em `config.json`.
+- **Menu de Contexto Completo (Botão Direito) e Ações Extras:** abrir no **VS Code**, abrir **Terminal (Windows Terminal / PowerShell)** na pasta, copiar nome, copiar pasta pai e fixar/remover dos favoritos.
+- **Exportação de Resultados (`src/export.rs`):** geração instantânea de **CSV (UTF-8 com BOM para Excel PT-BR)** e **TXT** na Área de Trabalho com botão de acesso rápido.
+- **Janela Modal de Configurações (`src/ui/settings_modal.rs`):** gerenciamento visual de pastas extras para indexar, pastas excluídas, limite de resultados, arquivos ocultos, histórico e limpeza de cache.
+- Refinamento completo de acentuação PT-BR na interface e expansão da suíte para **24 testes automatizados**.
+
 ## [1.0.1] - 2026-12-29
 
 ### Corrigido

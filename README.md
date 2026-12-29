@@ -1,167 +1,229 @@
 # Burn — Busca Instantânea de Arquivos no Windows
 
-![Linguagem: Rust](https://img.shields.io/badge/Linguagem-Rust%20100%25-orange?style=flat-square)
-![Plataforma: Windows](https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20(.exe)-0078D6?style=flat-square)
-![Versão: 1.1.0](https://img.shields.io/badge/Vers%C3%A3o-1.1.0-brightgreen?style=flat-square)
-![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue?style=flat-square)
+<p align="center">
+  <strong>Aplicativo nativo Windows (<code>burn.exe</code>) desenvolvido 100% em Rust para localizar qualquer arquivo em milissegundos com alta visibilidade visual.</strong>
+</p>
 
-**Burn** é um aplicativo nativo para Windows (`burn.exe`), desenvolvido **exclusivamente em Rust**, projetado para localizar qualquer arquivo ou pasta em discos locais (`C:\`, `D:\`, `A:\`, etc.) e unidades de rede (`U:\`) de forma **extremamente rápida** e com **alta visibilidade visual**.
+<p align="center">
+  <img src="https://img.shields.io/badge/Linguagem-Rust%20100%25-FF6B35?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 100%" />
+  <img src="https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20(.exe)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows .exe" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.1.1-2EA043?style=for-the-badge" alt="Versão 1.1.1" />
+  <img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-blue?style=for-the-badge" alt="Licença MIT" />
+</p>
 
-Sem Electron, sem WebView, sem runtime externo: um único executável `.exe` leve, responsivo a 60 FPS e pronto para uso corporativo ou pessoal.
+![Tela Principal do Burn em Modo Escuro](docs/assets/01-tela-principal-lista.png)
 
----
-
-## Principais Recursos
-
-- **Busca em Tempo Real (sub-10 ms):** Filtragem paralela com `rayon` sobre centenas de milhares de registros em memória, com ranking inteligente (match exato > prefixo > fronteira de palavra > substring > caminho > busca difusa).
-- **Alta Visibilidade Visual:**
-  - Destaque colorido exato dos caracteres pesquisados no nome do arquivo e no caminho completo (100% seguro para acentuação em português).
-  - Badges coloridos por categoria/extensão (`PDF`, `XLSX`, `DOCX`, `DIR`, `IMG`, `EXE`, `ZIP`, `COD`).
-  - Alternância entre **Modo Lista Detalhada (2 linhas)** e **Modo Tabela Compacta (colunas alinhadas)**, ambos virtualizados a 60 FPS.
-  - Painel lateral de **Detalhes, Prévia Visual de Imagens (`PNG`, `JPG`, `WEBP`, `BMP`, `GIF`, `ICO`) e Prévia Instantânea UTF-8** para texto, código, logs, SQL, JSON e CSV.
-  - **Histórico de Buscas Recentes** (últimas 15 consultas) e barra expansível de **★ Favoritos / Itens Fixados**.
-  - Alternância entre **Tema Escuro (padrão)** e **Tema Claro**.
-- **Ferramentas Extras de Produtividade:**
-  - **Busca Dentro do Conteúdo (Modo Grep):** pesquisa paralela multi-thread dentro de arquivos `.txt`, `.sql`, `.csv`, `.log`, `.json`, `.md` e código-fonte com exibição do número da linha e trecho encontrado.
-  - **Filtro Rápido por Data de Modificação:** `Hoje`, `Últimos 7 dias`, `Últimos 30 dias` e `Este ano` (na barra ou via `data:hoje`, `data:7d`, `data:30d`, `data:ano`).
-  - **Exportação em 1 Clique:** exporta os resultados filtrados para **CSV (UTF-8 com BOM para Excel PT-BR)** ou **TXT**.
-  - **Menu de Contexto Completo (Botão Direito):** Abrir, Explorer, Pasta Pai, **Abrir no VS Code**, **Abrir Terminal na Pasta**, Copiar Caminho, Copiar Nome, Copiar Pasta e **★ Fixar nos Favoritos**.
-  - **Janela de Configurações na Interface:** adicione/remova pastas extras para indexação, gerencie pastas excluídas, ajuste limites e limpe histórico/cache sem editar JSON manualmente.
-- **Indexação Paralela com Streaming + Cache Binário:**
-  - Detecta automaticamente todas as unidades do Windows via Win32 API (`GetLogicalDrives` / `GetDriveTypeW`).
-  - Indexa todos os discos locais em paralelo e envia lotes em tempo real para a tela (você já pesquisa antes mesmo de terminar).
-  - Persiste um cache binário compacto (`%LOCALAPPDATA%\Burn\index_cache.bin`, formato `BURN v1`) que recarrega o índice instantaneamente nas aberturas seguintes enquanto atualiza em segundo plano.
-  - Permite habilitar/desabilitar unidades (incluindo unidades de rede mapeadas como `U:\`) com 1 clique.
-- **Integração Direta com o Windows:**
-  - Abrir arquivo no programa padrão (`Enter` ou duplo clique).
-  - Revelar e selecionar o arquivo diretamente no Windows Explorer (`Ctrl+Enter` ou botão **Pasta**).
-  - Copiar o caminho completo para a área de transferência (`Ctrl+Shift+C` ou botão **Copiar**).
+> **Desempenho real medido:** mais de **740.000 arquivos** indexados em ~6 segundos no primeiro carregamento, recarga instantânea via cache binário nas aberturas seguintes e consultas respondidas em **3 a 6 ms**!
 
 ---
 
-## Sintaxe de Busca Inteligente
+## Sumário
 
-Você pode digitar palavras livres ou combinar filtros avançados na barra de busca:
+1. [Por que usar o Burn?](#por-que-usar-o-burn)
+2. [Galeria de Telas do Sistema](#galeria-de-telas-do-sistema)
+3. [Manual Completo de Uso](#manual-completo-de-uso)
+   - [Primeiros Passos](#31-primeiros-passos)
+   - [Sintaxe de Busca e Operadores](#32-sintaxe-de-busca-e-operadores)
+   - [Busca Dentro do Conteúdo (Modo Grep)](#33-busca-dentro-do-conteúdo-modo-grep)
+   - [Modos de Visualização (Lista vs. Tabela)](#34-modos-de-visualização-lista-vs-tabela)
+   - [Menu de Contexto (Botão Direito) e Ações Extras](#35-menu-de-contexto-botão-direito-e-ações-extras)
+   - [Favoritos, Histórico e Exportação CSV/TXT](#36-favoritos-histórico-e-exportação-csvtxt)
+   - [Janela de Configurações](#37-janela-de-configurações)
+   - [Atalhos de Teclado](#38-atalhos-de-teclado)
+4. [Arquitetura e Desempenho](#arquitetura-e-desempenho)
+5. [Como Compilar o `burn.exe`](#como-compilar-o-burnexe)
+6. [Estrutura do Repositório](#estrutura-do-repositório)
+7. [Documentação Técnica e POP](#documentação-técnica-e-pop)
+8. [Licença](#licença)
 
-| Consulta de Exemplo | O que encontra |
+---
+
+## Por que usar o Burn?
+
+- **100% Rust Nativo (Sem Electron / Sem WebView / Sem Runtime):** gera um único `burn.exe` (~5,8 MB) leve, seguro e independente.
+- **Busca Paralela Sub-10 ms:** paralelismo adaptativo via `rayon` sobre índice compacto em memória, com ranking inteligente (match exato > nome sem extensão > prefixo > fronteira de palavra > substring > caminho > busca difusa).
+- **Indexação Multi-Thread com Streaming + Cache Binário:** detecta todas as unidades do Windows (`C:\`, `D:\`, `A:\`, USB e rede `U:\`) via Win32 API (`GetLogicalDrives` / `GetDriveTypeW`), exibe resultados em tempo real e persiste um cache binário atômico (`%LOCALAPPDATA%\Burn\index_cache.bin`) para abertura instantânea.
+- **Alta Visibilidade Visual:** destaque colorido Unicode-safe para acentos em português, badges por tipo/extensão, Modo Lista Detalhada e Modo Tabela Compacta a 60 FPS, temas Escuro e Claro, prévia visual de imagens e prévia rápida UTF-8 de código/texto.
+- **Somente Leitura e Privacidade Total:** não altera nem exclui arquivos do usuário e não realiza nenhuma telemetria ou conexão externa.
+
+---
+
+## Galeria de Telas do Sistema
+
+### 1. Tela Principal — Modo Lista Detalhada, Favoritos e Prévia UTF-8
+Destaque colorido no caminho/nome, barra de favoritos fixados (`★ FIXADOS`), chips de categoria, unidades ativas e prévia instantânea de código/texto à direita.
+
+![Tela Principal — Lista Detalhada](docs/assets/01-tela-principal-lista.png)
+
+### 2. Modo Tabela Compacta (Colunas Alinhadas)
+Máxima densidade de visualização com colunas fixas (`TIPO | NOME | CAMINHO | TAMANHO | MODIFICADO`) e rolagem virtualizada a 60 FPS.
+
+![Modo Tabela Compacta](docs/assets/02-modo-tabela.png)
+
+### 3. Busca Dentro do Conteúdo (Modo Grep Paralelo)
+Localiza texto dentro de arquivos `.txt`, `.sql`, `.csv`, `.log`, `.json`, `.md` e código-fonte mostrando o número da linha, quantidade de ocorrências e trecho encontrado.
+
+![Busca por Conteúdo — Modo Grep](docs/assets/03-busca-conteudo-grep.png)
+
+### 4. Tema Claro e Prévia Visual de Imagens
+Alternância em 1 clique para o Tema Claro com renderização segura de miniaturas (`PNG`, `JPG`, `WEBP`, `BMP`, `GIF`, `ICO`) e resolução original no painel Inspector.
+
+![Tema Claro e Prévia de Imagem](docs/assets/04-tema-claro-previa-imagem.png)
+
+---
+
+## Manual Completo de Uso
+
+### 3.1 Primeiros Passos
+
+1. **Execute `burn.exe`:** não requer instalação nem privilégios de Administrador.
+2. **Indexação inicial:** na primeira abertura, o Burn detecta automaticamente seus discos locais (`C:\`, `D:\`, `A:\`, etc.) e começa a indexar em paralelo. Você já pode pesquisar antes mesmo da barra inferior mostrar `Índice pronto`.
+3. **Aberturas seguintes:** o índice salvo em `%LOCALAPPDATA%\Burn\index_cache.bin` é carregado instantaneamente enquanto uma atualização silenciosa em segundo plano mantém os dados em dia.
+4. **Unidades de Rede (ex.: `U:\`):** iniciam desativadas por padrão para evitar lentidão na rede; basta clicar no botão **`U: (Rede)`** na barra de unidades quando desejar incluí-las.
+
+---
+
+### 3.2 Sintaxe de Busca e Operadores
+
+Você pode digitar palavras livres em qualquer ordem ou combinar múltiplos operadores simultaneamente na barra de busca:
+
+| Operador / Exemplo | O que faz |
 |---|---|
-| `relatorio 2026` | Itens que contenham **ambos** os termos em qualquer ordem |
-| `"relatorio anual"` | Frase exata com espaço |
-| `ext:pdf` ou `*.pdf` | Apenas arquivos `.pdf` |
-| `ext:pdf,docx,xlsx` | Arquivos `.pdf`, `.docx` **ou** `.xlsx` |
-| `d:` ou `drive:d` | Apenas itens localizados na unidade `D:\` |
-| `dir:` ou `pasta:` | Apenas pastas (diretórios) |
-| `file:` ou `arquivo:` | Apenas arquivos |
-| `path:financeiro` | Itens cujo caminho completo contenha `financeiro` |
-| `>10mb` / `<500kb` | Arquivos maiores que 10 MB ou menores que 500 KB |
-| `data:hoje` / `data:7d` / `data:30d` / `data:ano` | Filtra pela data da última modificação |
-| `conteudo:"SELECT *"` ou botão **Conteúdo** | Pesquisa texto **dentro** de arquivos de texto/código/SQL/LOG |
+| `relatorio 2026` | Encontra itens que contenham **ambos** os termos em qualquer ordem |
+| `"relatorio anual"` | Busca pela frase exata contendo espaço |
+| `ext:pdf` ou `*.pdf` | Restringe apenas a arquivos `.pdf` |
+| `ext:pdf,docx,xlsx` | Filtra por múltiplas extensões (lógica **OU**) |
+| `d:` ou `drive:d` | Pesquisa somente na unidade `D:\` |
+| `dir:` ou `pasta:` | Retorna apenas diretórios (pastas) |
+| `file:` ou `arquivo:` | Retorna apenas arquivos |
+| `path:financeiro\2026` | Filtra itens cujo caminho completo contenha o trecho informado |
+| `>10mb` / `<500kb` | Filtra arquivos por tamanho mínimo ou máximo (`b`, `kb`, `mb`, `gb`, `tb`) |
+| `data:hoje` / `data:7d` / `data:30d` / `data:ano` | Filtra pela data de última modificação |
+| `conteudo:faturamento` | Ativa a busca dentro do conteúdo de arquivos de texto/código |
 | `rf26` | Busca difusa (encontra `relatorio_financeiro_2026.xlsx`) |
-| `relatorio d: ext:xlsx data:7d >1mb` | Combinação de todos os filtros simultaneamente |
+| `relatorio d: ext:xlsx data:7d >1mb` | Combinação completa de todos os filtros ao mesmo tempo |
 
 ---
 
-## Atalhos de Teclado
+### 3.3 Busca Dentro do Conteúdo (Modo Grep)
+
+Existem duas formas de pesquisar texto **dentro** dos arquivos (`.txt`, `.sql`, `.csv`, `.log`, `.json`, `.xml`, `.md`, `.ini`, `.rs`, `.py`, `.js`, `.ts`, `.cs`, `.java`, `.ps1`, etc.):
+
+1. **Pela barra dedicada:** clique no botão **`Conteúdo`** ao lado da barra de busca, digite o texto procurado (ex.: `SELECT FROM clientes` ou `erro 500`) e clique em **`Pesquisar Conteúdo`** (ou pressione `Enter`).
+2. **Direto na busca principal:** digite `conteudo:termo` ou `conteudo:"frase exata"` combinado com filtros de pasta/extensão (ex.: `a: path:burn\src ext:rs conteudo:execute_search`).
+
+> **Dica de velocidade:** filtre primeiro por extensão ou pasta (`ext:sql`, `ext:log`, `path:projetos`) para que o Grep analise apenas os arquivos relevantes em frações de segundo! Arquivos binários e arquivos maiores que 4 MB são ignorados automaticamente com segurança.
+
+---
+
+### 3.4 Modos de Visualização (Lista vs. Tabela)
+
+Clique no botão **`Modo: Lista`** / **`Modo: Tabela`** na barra superior para alternar instantaneamente (a preferência fica salva automaticamente):
+
+- **Modo Lista (2 linhas):** ideal para leitura rápida, exibe badge colorido, nome em destaque, caminho completo abaixo, prévia da linha Grep (quando ativo) e botões inline (`Abrir`, `Pasta`, `Copiar`, `★`).
+- **Modo Tabela (colunas fixas):** ideal para comparar dezenas de arquivos ao mesmo tempo nas colunas alinhadas `TIPO | NOME | CAMINHO | TAMANHO | MODIFICADO`.
+
+---
+
+### 3.5 Menu de Contexto (Botão Direito) e Ações Extras
+
+Clique com o **botão direito** sobre qualquer resultado (ou use o painel lateral de Detalhes) para acessar todas as ações integradas ao Windows:
+
+- **Abrir Arquivo (`Enter`)** — abre no aplicativo padrão do Windows.
+- **Mostrar no Windows Explorer (`Ctrl + Enter`)** — abre a pasta já com o arquivo selecionado e destacado.
+- **Abrir Pasta Pai** — abre diretamente o diretório onde o arquivo está localizado.
+- **Abrir no VS Code** — abre o arquivo ou pasta diretamente no Visual Studio Code (`code`).
+- **Abrir Terminal na Pasta** — abre o Windows Terminal (`wt.exe`) ou PowerShell já posicionado no diretório do item.
+- **Copiar Caminho Completo (`Ctrl + Shift + C`)**, **Copiar Apenas o Nome** ou **Copiar Caminho da Pasta**.
+- **★ Fixar / Remover dos Favoritos** — adiciona ou remove o item da barra rápida `★ FIXADOS`.
+
+---
+
+### 3.6 Favoritos, Histórico e Exportação CSV/TXT
+
+- **★ Favoritos:** clique no botão **`★ Favoritos (N)`** no topo para exibir ou recolher sua barra de atalhos fixados. Clique em qualquer favorito para abrir imediatamente ou use o botão direito para revelar no Explorer / remover.
+- **Histórico de Buscas:** clique em **`Histórico`** ao lado da barra de busca para reutilizar rapidamente suas últimas 15 pesquisas.
+- **Exportar Resultados:** clique em **`Exportar`** e escolha:
+  - **Exportar CSV (Excel PT-BR):** arquivo `.csv` com BOM UTF-8 e separador `;`, pronto para abrir com acentos perfeitos no Microsoft Excel.
+  - **Exportar TXT (Relatório):** listagem formatada com consulta, data/hora, caminhos, tamanhos e datas.
+  - O arquivo é salvo automaticamente na sua **Área de Trabalho** (com botão **`Abrir Pasta`** na barra inferior).
+
+---
+
+### 3.7 Janela de Configurações
+
+Clique em **`Configurações`** no cabeçalho para gerenciar tudo sem precisar editar arquivos manualmente:
+
+- **Geral e Indexação:** incluir/ocultar arquivos de sistema e ocultos, ativar unidades de rede por padrão e ajustar o limite máximo de resultados exibidos (`200` a `15.000`).
+- **Pastas Extras para Indexar:** adicione caminhos específicos locais ou compartilhamentos de rede (`\\servidor\pasta`).
+- **Pastas Excluídas:** adicione ou remova pastas ignoradas (`node_modules`, `.git`, `target`, `$Recycle.Bin`, etc.) ou restaure os padrões em 1 clique.
+- **Manutenção:** limpar histórico de buscas ou apagar o cache binário do índice.
+
+---
+
+### 3.8 Atalhos de Teclado
 
 | Atalho | Ação |
 |---|---|
-| `Ctrl + F` ou `Ctrl + K` | Focar na barra de busca |
-| `Esc` | Limpar a busca atual |
-| `↑` / `↓` | Navegar pelos resultados |
+| `Ctrl + F` ou `Ctrl + K` | Focar imediatamente na barra de busca |
+| `Esc` | Limpar a busca atual (e cancelar Grep ativo) |
+| `↑` / `↓` | Navegar pelos resultados atualizando a prévia lateral |
 | `Enter` | Abrir o arquivo ou pasta selecionada |
 | `Ctrl + Enter` | Mostrar e selecionar o item no Windows Explorer |
 | `Ctrl + Shift + C` | Copiar o caminho completo do item selecionado |
-| `F5` | Forçar reindexação das unidades ativas |
+| `F5` | Forçar reindexação de todas as unidades e pastas ativas |
 
 ---
 
-## Arquitetura em Visão Geral
+## Arquitetura e Desempenho
 
 ```mermaid
 flowchart LR
     WIN["Win32 API\n(GetLogicalDrives / GetDriveTypeW)"] --> IDX["Indexador Paralelo\n(rayon ThreadPool)"]
     IDX -- "Lotes em Streaming (mpsc)" --> MEM["Índice em Memória\n(Vec<FileEntry>)"]
     CACHE[("Cache Binário\nindex_cache.bin")] <--> MEM
-    Q["Barra de Busca\n(ParsedQuery)"] --> ENG["Motor de Busca Paralela\n(Ranking + Highlight)"]
+    Q["Barra de Busca\n(ParsedQuery)"] --> ENG["Motor de Busca Paralela\n(Data + Ranking + Highlight)"]
     MEM --> ENG
-    ENG --> UI["Interface Nativa egui/eframe\n(Lista 60 FPS + Inspector)"]
-    UI --> SHELL["Windows Shell\n(Abrir / Explorer /select)"]
+    ENG --> GREP["Busca por Conteúdo\n(Grep Paralelo)"]
+    ENG --> UI["Interface Nativa egui/eframe\n(Lista / Tabela / Prévia / Config)"]
+    GREP --> UI
+    UI --> SHELL["Windows Shell\n(Abrir / Explorer / VS Code / Terminal)"]
+    UI --> EXP["Exportação\n(CSV BOM / TXT)"]
 ```
 
-Para detalhes completos da arquitetura interna, consulte [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+Para detalhes completos da arquitetura, formato binário `BURN v1` e modelo de concorrência, consulte [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 
 ---
 
-## Estrutura do Projeto
-
-```text
-Burn/
-├── .vscode/                     # Tasks, debug e configurações recomendadas do VS Code
-├── docs/
-│   ├── ARQUITETURA.md           # Arquitetura técnica, fluxos e formato do cache binário
-│   ├── GUIA-DO-USUARIO.md       # Manual ilustrado para uso diário
-│   ├── POP-001-OPERACAO-BURN.md # Procedimento Operacional Padrão (POP) formal
-│   └── VERSIONAMENTO.md         # Política de SemVer, Conventional Commits e Releases
-├── src/
-│   ├── main.rs                  # Ponto de entrada do executável burn.exe (sem console em release)
-│   ├── lib.rs                   # Raiz da biblioteca interna
-│   ├── model.rs                 # Estruturas FileEntry, FileCategory, DriveInfo, SortOrder
-│   ├── config.rs                # Preferências persistentes (%LOCALAPPDATA%\Burn\config.json)
-│   ├── drives.rs                # Detecção nativa de unidades Windows via windows-sys
-│   ├── cache.rs                 # Serialização/desserialização binária atômica (BURN v1)
-│   ├── indexer.rs               # Varredura multi-thread paralela com streaming e cancelamento
-│   ├── query.rs                 # Parser de consultas avançadas e operadores
-│   ├── search.rs                # Motor de busca paralela, ranking e máscara Unicode de destaque
-│   ├── content_search.rs        # Busca paralela dentro do conteúdo de arquivos (modo Grep)
-│   ├── export.rs                # Exportação de resultados para CSV (Excel PT-BR) e TXT
-│   ├── actions.rs               # Ações do Windows Shell (abrir, Explorer, VS Code, Terminal)
-│   ├── format.rs                # Formatação PT-BR, prévia UTF-8 e miniatura de imagens
-│   └── ui/
-│       ├── mod.rs               # Loop principal da aplicação eframe::App e atalhos
-│       ├── theme.rs             # Paletas Escuro/Claro e construtor de texto destacado
-│       ├── search_bar.rs        # Cabeçalho, barra de busca, histórico, Grep, favoritos e filtros
-│       ├── results_list.rs      # Lista Detalhada e Tabela Compacta com menu de contexto
-│       ├── inspector.rs         # Painel lateral de metadados, prévia de imagens e texto
-│       └── settings_modal.rs    # Janela modal de Configurações (pastas extras/excluídas)
-├── tests/
-│   └── search_integration.rs    # Teste de integração ponta a ponta (Index -> Cache -> Busca)
-├── Cargo.toml                   # Manifesto Rust e otimizações LTO de release
-├── CHANGELOG.md                 # Histórico de versões
-├── CONTRIBUTING.md              # Diretrizes de contribuição
-└── LICENSE                      # Licença MIT
-```
-
----
-
-## Como Compilar e Gerar o `burn.exe` (VS Code ou Terminal)
+## Como Compilar o `burn.exe`
 
 ### Pré-requisitos
 - **Windows 10 ou 11 (64 bits)**
-- **Toolchain Rust >= 1.80** (`rustup`, `rustc`, `cargo`) — disponível em [rustup.rs](https://rustup.rs/)
-- **VS Code** com a extensão `rust-analyzer` (listada automaticamente em `.vscode/extensions.json`)
+- **Rust >= 1.80** via [rustup.rs](https://rustup.rs/) (`winget install Rustlang.Rustup`)
+  - Funciona tanto com o toolchain **MSVC** quanto com o toolchain **GNU autocontido** (`rustup toolchain install stable-x86_64-pc-windows-gnu && rustup default stable-x86_64-pc-windows-gnu`), sem exigir instalação do Visual Studio Build Tools.
 
-### Opção 1 — Pelo VS Code (Recomendado)
-1. Abra a pasta `Burn` no VS Code.
-2. Aceite a instalação das extensões recomendadas (`rust-analyzer`, `Even Better TOML`).
-3. Pressione `Ctrl + Shift + B` para executar a task padrão **Burn: Build Release (.exe)**.
-4. O executável otimizado será gerado em:
-   ```text
-   target\release\burn.exe
+### Pelo VS Code (Recomendado)
+1. Clone o repositório e abra a pasta `Burn` no VS Code:
+   ```powershell
+   git clone https://github.com/Dougcct/burn.git
+   cd burn
+   code .
    ```
+2. Pressione **`Ctrl + Shift + B`** para executar a task padrão **Burn: Build Release (.exe)**.
+3. O executável otimizado estará pronto em `target\release\burn.exe`.
 
-### Opção 2 — Pelo Terminal (PowerShell)
-
+### Pelo Terminal (PowerShell)
 ```powershell
-# Compilar o executável final otimizado (.exe)
+# Compilar o executável final otimizado (burn.exe)
 cargo build --release
 
 # Executar diretamente em modo release
 cargo run --release
 
-# Rodar todos os testes unitários e de integração
+# Rodar todos os 24 testes unitários e de integração
 cargo test
 
-# Verificar qualidade estática com Clippy
+# Análise estática estrita (0 avisos)
 cargo clippy --all-targets -- -D warnings
 
 # Gerar documentação técnica Rustdoc localmente
@@ -170,17 +232,60 @@ cargo doc --no-deps --open
 
 ---
 
-## Documentação Completa
+## Estrutura do Repositório
 
-- [POP-001 — Procedimento Operacional Padrão](docs/POP-001-OPERACAO-BURN.md)
+```text
+Burn/
+├── .vscode/                             # Tasks, debug e extensões recomendadas do VS Code
+├── docs/
+│   ├── assets/                          # Capturas reais do aplicativo exibidas neste README
+│   ├── ARQUITETURA.md                   # Arquitetura técnica, concorrência e cache BURN v1
+│   ├── GUIA-DO-USUARIO.md               # Guia rápido ilustrado para usuários finais
+│   ├── POP-001-OPERACAO-BURN.md         # Procedimento Operacional Padrão (POP-TI-001 v1.1)
+│   └── VERSIONAMENTO.md                 # Política de SemVer, Conventional Commits e Releases
+├── src/
+│   ├── main.rs                          # Ponto de entrada burn.exe (sem console em release)
+│   ├── lib.rs                           # Raiz da biblioteca interna
+│   ├── model.rs                         # FileEntry, FileCategory, DateFilter, ViewMode, PinnedItem
+│   ├── config.rs                        # Preferências, favoritos e histórico em config.json
+│   ├── drives.rs                        # Detecção nativa de unidades Windows (Win32 API)
+│   ├── cache.rs                         # Cache binário atômico (BURN v1)
+│   ├── indexer.rs                       # Varredura multi-thread paralela com streaming
+│   ├── query.rs                         # Parser de consultas avançadas e operadores
+│   ├── search.rs                        # Motor de busca paralela, ranking e destaque Unicode
+│   ├── content_search.rs                # Busca paralela dentro do conteúdo (modo Grep)
+│   ├── export.rs                        # Exportação CSV (UTF-8 BOM / Excel) e TXT
+│   ├── actions.rs                       # Shell Windows: Abrir, Explorer, VS Code e Terminal
+│   ├── format.rs                        # Formatação PT-BR, prévia UTF-8 e miniaturas de imagem
+│   └── ui/
+│       ├── mod.rs                       # Loop principal eframe::App e atalhos globais
+│       ├── theme.rs                     # Paletas Escuro/Claro e destaque de texto
+│       ├── search_bar.rs                # Barra de busca, histórico, Grep, favoritos e filtros
+│       ├── results_list.rs              # Lista Detalhada e Tabela Compacta com menu de contexto
+│       ├── inspector.rs                 # Painel lateral de metadados, imagens e prévia texto
+│       └── settings_modal.rs            # Janela modal de Configurações
+├── tests/
+│   └── search_integration.rs            # Teste E2E: Index -> Cache -> Busca -> Grep -> CSV
+├── build.rs                             # Suporte automático ao link GNU autocontido no Windows
+├── Cargo.toml / Cargo.lock              # Manifesto Rust e lockfile reproduzível
+├── CHANGELOG.md                         # Histórico completo de versões
+├── CONTRIBUTING.md                      # Padrões de contribuição e Conventional Commits
+└── LICENSE                              # Licença MIT
+```
+
+---
+
+## Documentação Técnica e POP
+
+- [POP-TI-001 — Procedimento Operacional Padrão (v1.1)](docs/POP-001-OPERACAO-BURN.md)
 - [Arquitetura Técnica](docs/ARQUITETURA.md)
 - [Guia do Usuário](docs/GUIA-DO-USUARIO.md)
 - [Política de Versionamento e Releases](docs/VERSIONAMENTO.md)
-- [Changelog](CHANGELOG.md)
+- [Histórico de Versões (CHANGELOG)](CHANGELOG.md)
 - [Guia de Contribuição](CONTRIBUTING.md)
 
 ---
 
 ## Licença
 
-Distribuído sob a licença **MIT**. Consulte o arquivo [LICENSE](LICENSE) para mais informações.
+Distribuído sob a licença **MIT**. Consulte o arquivo [LICENSE](LICENSE) para mais detalhes.

@@ -121,7 +121,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, props: SearchBarProps<'_>) -> SearchBa
 
             // Exportação CSV / TXT
             ui.add_enabled_ui(props.has_results, |ui| {
-                ui.menu_button("Exportar ▾", |ui| {
+                ui.menu_button("Exportar", |ui| {
                     if ui.button("Exportar CSV (Excel PT-BR)").clicked() {
                         events.export_format = Some(ExportFormat::Csv);
                         ui.close_menu();
@@ -217,7 +217,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, props: SearchBarProps<'_>) -> SearchBa
             });
 
         // Menu de Histórico de Buscas Recentes
-        ui.menu_button("Histórico ▾", |ui| {
+        ui.menu_button("Histórico", |ui| {
             if props.recent_searches.is_empty() {
                 ui.label(
                     RichText::new("Nenhuma busca recente ainda.")

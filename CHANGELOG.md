@@ -4,6 +4,11 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.1.1] - 2026-12-29
+
+### Corrigido
+- Alinhamento pixel a pixel das colunas no **Modo Tabela Compacta** (`TIPO | NOME | CAMINHO | TAMANHO | MODIFICADO`): cabeçalho em largura total com divisores verticais e geometria compartilhada (`TableColumns`) garantindo que cada dado fique exatamente sob o respectivo cabeçalho, sem deslocamento por tamanho de nome ou caminho.
+
 ## [1.1.0] - 2026-12-29
 
 ### Adicionado

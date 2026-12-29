@@ -1,0 +1,19 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "lldb",
+      "request": "launch",
+      "name": "Debug Burn (.exe)",
+      "cargo": {
+        "args": ["build", "--bin=burn", "--package=burn"],
+        "filter": {
+          "name": "burn",
+          "kind": "bin"
+        }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

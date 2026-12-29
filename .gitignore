@@ -1,0 +1,16 @@
+# Artefatos de compilacao Rust/Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Binarios gerados localmente
+*.exe
+
+# Arquivos temporarios e logs
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Cache local do aplicativo (caso gerado no workspace)
+.burn-cache/

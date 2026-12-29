@@ -3,8 +3,9 @@
 **/*.rs.bk
 *.pdb
 
-# Binarios gerados localmente
+# Binarios gerados localmente (exceto o executavel oficial em release/)
 *.exe
+!release/burn.exe
 
 # Arquivos temporarios e logs
 *.log

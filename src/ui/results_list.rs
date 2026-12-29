@@ -105,7 +105,7 @@ pub fn show_results_list(
                     ui.painter().rect_stroke(
                         rect,
                         Rounding::same(6.0),
-                        Stroke::new(1.0, palette.accent),
+                        Stroke::new(1.0_f32, palette.accent),
                     );
                 }
 

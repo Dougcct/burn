@@ -73,8 +73,7 @@ impl AppConfig {
     pub fn save(&self) -> io::Result<()> {
         let dir = Self::data_dir();
         fs::create_dir_all(&dir)?;
-        let content = serde_json::to_string_pretty(self)
-            .map_err(|err| io::Error::new(io::ErrorKind::Other, err))?;
+        let content = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         fs::write(Self::config_path(), content)
     }
 }

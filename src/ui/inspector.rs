@@ -110,7 +110,7 @@ pub fn show_inspector(
     // Cartao de metadados
     Frame::none()
         .fill(palette.bg_input)
-        .stroke(Stroke::new(1.0, palette.border))
+        .stroke(Stroke::new(1.0_f32, palette.border))
         .rounding(Rounding::same(8.0))
         .inner_margin(Margin::symmetric(10.0, 8.0))
         .show(ui, |ui| {
@@ -167,7 +167,7 @@ pub fn show_inspector(
 
         Frame::none()
             .fill(palette.bg_input)
-            .stroke(Stroke::new(1.0, palette.border))
+            .stroke(Stroke::new(1.0_f32, palette.border))
             .rounding(Rounding::same(8.0))
             .inner_margin(Margin::symmetric(10.0, 8.0))
             .show(ui, |ui| {

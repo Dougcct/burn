@@ -262,20 +262,21 @@ impl BurnApp {
 
     /// Atualiza o cache de previa de texto quando o item selecionado muda.
     fn sync_preview(&mut self) {
-        let selected_entry = self.selected_entry();
-        let Some(entry) = selected_entry else {
+        let selected_info = self
+            .selected_entry()
+            .map(|entry| (entry.full_path(), entry.is_dir, entry.ext_lower.clone()));
+        let Some((full_path, is_dir, ext_lower)) = selected_info else {
             self.preview_path = None;
             self.preview_content = None;
             return;
         };
 
-        let full_path = entry.full_path();
         if self.preview_path.as_deref() == Some(full_path.as_str()) {
             return;
         }
 
         self.preview_path = Some(full_path.clone());
-        if !entry.is_dir && is_previewable_text(&entry.ext_lower) {
+        if !is_dir && is_previewable_text(&ext_lower) {
             self.preview_content = Some(read_text_preview(
                 std::path::Path::new(&full_path),
                 PREVIEW_MAX_BYTES,
@@ -428,7 +429,7 @@ impl eframe::App for BurnApp {
             .frame(
                 Frame::none()
                     .fill(palette.bg_panel)
-                    .stroke(Stroke::new(1.0, palette.border))
+                    .stroke(Stroke::new(1.0_f32, palette.border))
                     .inner_margin(Margin::symmetric(14.0, 10.0)),
             )
             .show(ctx, |ui| {
@@ -488,7 +489,7 @@ impl eframe::App for BurnApp {
             .frame(
                 Frame::none()
                     .fill(palette.bg_panel)
-                    .stroke(Stroke::new(1.0, palette.border))
+                    .stroke(Stroke::new(1.0_f32, palette.border))
                     .inner_margin(Margin::symmetric(14.0, 6.0)),
             )
             .show(ctx, |ui| {
@@ -565,7 +566,7 @@ impl eframe::App for BurnApp {
                 .frame(
                     Frame::none()
                         .fill(palette.bg_panel)
-                        .stroke(Stroke::new(1.0, palette.border))
+                        .stroke(Stroke::new(1.0_f32, palette.border))
                         .inner_margin(Margin::symmetric(12.0, 12.0)),
                 )
                 .show(ctx, |ui| {

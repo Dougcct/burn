@@ -111,7 +111,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, props: SearchBarProps<'_>) -> SearchBa
     let search_id = egui::Id::new("burn_main_search_input");
     Frame::none()
         .fill(p.bg_input)
-        .stroke(Stroke::new(1.5, p.accent))
+        .stroke(Stroke::new(1.5_f32, p.accent))
         .rounding(Rounding::same(10.0))
         .inner_margin(Margin::symmetric(12.0, 8.0))
         .show(ui, |ui| {
@@ -174,7 +174,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, props: SearchBarProps<'_>) -> SearchBa
             let btn = egui::Button::new(RichText::new(cat.label()).size(12.0).color(text_color))
                 .fill(fill)
                 .stroke(Stroke::new(
-                    1.0,
+                    1.0_f32,
                     if selected { p.accent } else { p.border },
                 ))
                 .rounding(Rounding::same(14.0));
@@ -240,7 +240,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, props: SearchBarProps<'_>) -> SearchBa
 
             let btn = egui::Button::new(RichText::new(label).size(11.5).color(text_color))
                 .fill(fill)
-                .stroke(Stroke::new(1.0, stroke_color))
+                .stroke(Stroke::new(1.0_f32, stroke_color))
                 .rounding(Rounding::same(6.0));
 
             let tip = format!(

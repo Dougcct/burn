@@ -87,14 +87,14 @@ pub fn apply_theme(ctx: &egui::Context, dark_mode: bool) {
     visuals.extreme_bg_color = p.bg_input;
     visuals.faint_bg_color = p.bg_row_alt;
     visuals.selection.bg_fill = p.accent;
-    visuals.selection.stroke = Stroke::new(1.0, Color32::WHITE);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
+    visuals.selection.stroke = Stroke::new(1.0_f32, Color32::WHITE);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
     visuals.widgets.inactive.rounding = Rounding::same(6.0);
     visuals.widgets.hovered.rounding = Rounding::same(6.0);
     visuals.widgets.active.rounding = Rounding::same(6.0);
     visuals.widgets.inactive.bg_fill = p.bg_input;
     visuals.widgets.hovered.bg_fill = p.bg_row_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.accent);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent);
 
     ctx.set_visuals(visuals);
 }

@@ -4,6 +4,13 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.0.1] - 2026-12-29
+
+### Corrigido
+- Compatibilidade total com Rust `1.101.0` (literais explícitos `f32` nos `Stroke::new` e correção de borrow em `BurnApp::sync_preview`).
+- Adequação a `clippy::io_other_error` (`io::Error::other`) garantindo **0 avisos** em `cargo clippy --all-targets -- -D warnings`.
+- Adicionado `build.rs` e `Cargo.lock` travado para compilação direta em Windows via toolchain GNU autocontido do `rustup` (`stable-x86_64-pc-windows-gnu`), sem depender de Visual Studio Build Tools ou MSYS2.
+
 ## [1.0.0] - 2026-12-29
 
 ### Adicionado

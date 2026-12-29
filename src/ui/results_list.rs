@@ -288,31 +288,92 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
     action
 }
 
+/// Geometria fixa compartilhada entre o cabeçalho e todas as linhas da Tabela Compacta.
+struct TableColumns {
+    badge: (f32, f32),
+    name: (f32, f32),
+    dir: (f32, f32),
+    size: (f32, f32),
+    date: (f32, f32),
+}
+
+impl TableColumns {
+    /// Calcula os intervalos exatos `(left, right)` de cada coluna dentro de `[left, right]`.
+    fn compute(left: f32, right: f32) -> Self {
+        let gap = 10.0_f32;
+        let badge_w = 46.0_f32;
+        let size_w = 84.0_f32;
+        let date_w = 122.0_f32;
+
+        let badge_l = left;
+        let badge_r = badge_l + badge_w;
+
+        let date_r = right;
+        let date_l = (date_r - date_w).max(badge_r + gap);
+
+        let size_r = (date_l - gap).max(badge_r + gap);
+        let size_l = (size_r - size_w).max(badge_r + gap);
+
+        let mid_l = badge_r + gap;
+        let mid_r = (size_l - gap).max(mid_l + 80.0);
+        let mid_w = (mid_r - mid_l - gap).max(60.0);
+
+        let name_w = (mid_w * 0.42).max(90.0);
+        let name_l = mid_l;
+        let name_r = (name_l + name_w).min(mid_r);
+
+        let dir_l = (name_r + gap).min(mid_r);
+        let dir_r = mid_r;
+
+        Self {
+            badge: (badge_l, badge_r),
+            name: (name_l, name_r),
+            dir: (dir_l, dir_r),
+            size: (size_l, size_r),
+            date: (date_l, date_r),
+        }
+    }
+}
+
 fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<RowAction> {
     let p = props.palette;
-    let total_w = ui.available_width();
-    let col_badge = 48.0;
-    let col_size = 86.0;
-    let col_date = 122.0;
-    let remaining = (total_w - col_badge - col_size - col_date - 42.0).max(200.0);
-    let col_name = remaining * 0.42;
-    let col_dir = remaining * 0.58;
+    // Reserva largura da barra de rolagem vertical para alinhamento 1:1 entre cabeçalho e linhas.
+    let scrollbar_reserve = 14.0_f32;
+    let full_width = ui.available_width();
+    let content_width = (full_width - scrollbar_reserve).max(420.0);
 
-    // Cabeçalho fixo das colunas
-    egui::Frame::none()
-        .fill(p.bg_panel)
-        .stroke(Stroke::new(1.0_f32, p.border))
-        .rounding(Rounding::same(6.0))
-        .inner_margin(egui::Margin::symmetric(8.0, 5.0))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                header_cell(ui, "TIPO", col_badge, p);
-                header_cell(ui, "NOME", col_name, p);
-                header_cell(ui, "CAMINHO", col_dir, p);
-                header_cell(ui, "TAMANHO", col_size, p);
-                header_cell(ui, "MODIFICADO", col_date, p);
-            });
-        });
+    // Cabeçalho fixo ocupando 100% da largura, com rótulos exatamente sobre cada coluna
+    let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(full_width, 28.0), Sense::hover());
+    ui.painter()
+        .rect_filled(hdr_rect, Rounding::same(6.0), p.bg_panel);
+    ui.painter()
+        .rect_stroke(hdr_rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.border));
+
+    let hdr_cols = TableColumns::compute(hdr_rect.left() + 8.0, hdr_rect.left() + content_width - 8.0);
+    let hdr_y = hdr_rect.center().y;
+    let hdr_font = egui::FontId::proportional(10.5);
+
+    paint_header_label(ui, "TIPO", hdr_cols.badge, hdr_y, egui::Align2::LEFT_CENTER, hdr_font.clone(), p);
+    paint_header_label(ui, "NOME", hdr_cols.name, hdr_y, egui::Align2::LEFT_CENTER, hdr_font.clone(), p);
+    paint_header_label(ui, "CAMINHO", hdr_cols.dir, hdr_y, egui::Align2::LEFT_CENTER, hdr_font.clone(), p);
+    paint_header_label(ui, "TAMANHO", hdr_cols.size, hdr_y, egui::Align2::RIGHT_CENTER, hdr_font.clone(), p);
+    paint_header_label(ui, "MODIFICADO", hdr_cols.date, hdr_y, egui::Align2::RIGHT_CENTER, hdr_font, p);
+
+    // Divisores verticais sutis no cabeçalho
+    for &sep_x in &[
+        hdr_cols.name.0 - 5.0,
+        hdr_cols.dir.0 - 5.0,
+        hdr_cols.size.0 - 5.0,
+        hdr_cols.date.0 - 5.0,
+    ] {
+        ui.painter().line_segment(
+            [
+                egui::pos2(sep_x, hdr_rect.top() + 5.0),
+                egui::pos2(sep_x, hdr_rect.bottom() - 5.0),
+            ],
+            Stroke::new(1.0_f32, p.border),
+        );
+    }
 
     ui.add_space(3.0);
 
@@ -330,7 +391,7 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                 let is_fav = (props.favorites_lookup)(&full_path);
 
                 let (rect, response) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), TABLE_ROW_HEIGHT - 1.0),
+                    Vec2::new(content_width, TABLE_ROW_HEIGHT - 1.0),
                     Sense::click(),
                 );
 
@@ -348,101 +409,134 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                 if response.double_clicked() {
                     action = Some(RowAction::Open(full_path.clone()));
                 }
-                attach_context_menu(&response, entry, m.entry_index, &full_path, is_fav, &mut action);
+                attach_context_menu(
+                    &response,
+                    entry,
+                    m.entry_index,
+                    &full_path,
+                    is_fav,
+                    &mut action,
+                );
 
-                let inner_rect = rect.shrink2(Vec2::new(8.0, 3.0));
-                let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+                let cols = TableColumns::compute(rect.left() + 8.0, rect.right() - 8.0);
+                let row_top = rect.top() + 2.0;
+                let row_bottom = rect.bottom() - 2.0;
 
-                child_ui.horizontal_centered(|ui| {
-                    draw_badge(ui, entry, 40.0, 20.0);
-                    ui.add_space(6.0);
+                // Coluna 1: TIPO (badge)
+                let badge_rect = egui::Rect::from_center_size(
+                    egui::pos2((cols.badge.0 + cols.badge.1) * 0.5, rect.center().y),
+                    Vec2::new(42.0, 20.0),
+                );
+                paint_badge_in_rect(ui, entry, badge_rect);
 
-                    // Coluna Nome
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(col_name, inner_rect.height()),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            if is_fav {
-                                ui.label(RichText::new("★").size(11.5).color(p.warning));
-                            }
-                            let name_mask =
-                                compute_highlight_mask(&entry.name, props.highlight_tokens);
-                            let name_job = build_highlighted_job(
-                                &entry.name,
-                                &name_mask,
-                                12.5,
-                                p.text_primary,
-                                p.hl_fg,
-                                p.hl_bg,
-                            );
-                            ui.add(egui::Label::new(name_job).truncate());
-                        },
-                    );
+                // Coluna 2: NOME (com favorito + destaque Unicode truncado estritamente na coluna)
+                let name_rect = egui::Rect::from_min_max(
+                    egui::pos2(cols.name.0, row_top),
+                    egui::pos2(cols.name.1, row_bottom),
+                );
+                let mut name_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(name_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                name_ui.set_clip_rect(name_rect);
+                if is_fav {
+                    name_ui.label(RichText::new("★").size(11.5).color(p.warning));
+                }
+                let name_mask = compute_highlight_mask(&entry.name, props.highlight_tokens);
+                let name_job = build_highlighted_job(
+                    &entry.name,
+                    &name_mask,
+                    12.5,
+                    p.text_primary,
+                    p.hl_fg,
+                    p.hl_bg,
+                );
+                name_ui.add(egui::Label::new(name_job).truncate());
 
-                    // Coluna Caminho
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(col_dir, inner_rect.height()),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            let dir_mask =
-                                compute_highlight_mask(&entry.dir, props.highlight_tokens);
-                            let dir_job = build_highlighted_job(
-                                &entry.dir,
-                                &dir_mask,
-                                11.5,
-                                p.text_secondary,
-                                p.hl_fg,
-                                p.hl_bg,
-                            );
-                            ui.add(egui::Label::new(dir_job).truncate());
-                        },
-                    );
+                // Coluna 3: CAMINHO (truncado estritamente dentro da coluna)
+                let dir_rect = egui::Rect::from_min_max(
+                    egui::pos2(cols.dir.0, row_top),
+                    egui::pos2(cols.dir.1, row_bottom),
+                );
+                let mut dir_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(dir_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                dir_ui.set_clip_rect(dir_rect);
+                let dir_mask = compute_highlight_mask(&entry.dir, props.highlight_tokens);
+                let dir_job = build_highlighted_job(
+                    &entry.dir,
+                    &dir_mask,
+                    11.5,
+                    p.text_secondary,
+                    p.hl_fg,
+                    p.hl_bg,
+                );
+                dir_ui.add(egui::Label::new(dir_job).truncate());
 
-                    // Coluna Tamanho
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(col_size, inner_rect.height()),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            let size_str = if entry.is_dir {
-                                "Pasta".to_string()
-                            } else {
-                                format_size(entry.size)
-                            };
-                            ui.label(RichText::new(size_str).size(11.5).color(p.text_primary));
-                        },
-                    );
+                // Coluna 4: TAMANHO (alinhado à direita exatamente sob o cabeçalho TAMANHO)
+                let size_str = if entry.is_dir {
+                    "Pasta".to_string()
+                } else {
+                    format_size(entry.size)
+                };
+                ui.painter().text(
+                    egui::pos2(cols.size.1, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    size_str,
+                    egui::FontId::proportional(11.5),
+                    p.text_primary,
+                );
 
-                    // Coluna Data
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(col_date, inner_rect.height()),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            ui.label(
-                                RichText::new(format_timestamp(entry.modified_secs))
-                                    .size(11.0)
-                                    .color(p.text_muted),
-                            );
-                        },
-                    );
-                });
+                // Coluna 5: MODIFICADO (alinhado à direita exatamente sob o cabeçalho MODIFICADO)
+                ui.painter().text(
+                    egui::pos2(cols.date.1, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    format_timestamp(entry.modified_secs),
+                    egui::FontId::proportional(11.0),
+                    p.text_muted,
+                );
             }
         });
 
     action
 }
 
-fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, palette: Palette) {
-    ui.allocate_ui_with_layout(
-        Vec2::new(width, 16.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.label(
-                RichText::new(title)
-                    .size(10.5)
-                    .strong()
-                    .color(palette.text_muted),
-            );
-        },
+fn paint_header_label(
+    ui: &egui::Ui,
+    title: &str,
+    col: (f32, f32),
+    center_y: f32,
+    align: egui::Align2,
+    font: egui::FontId,
+    palette: Palette,
+) {
+    let x = match align {
+        egui::Align2::RIGHT_CENTER => col.1,
+        _ => col.0,
+    };
+    ui.painter()
+        .text(egui::pos2(x, center_y), align, title, font, palette.text_muted);
+}
+
+fn paint_badge_in_rect(ui: &egui::Ui, entry: &FileEntry, badge_rect: egui::Rect) {
+    let badge_color = category_color(entry.category);
+    let badge_text = if !entry.is_dir && !entry.ext_lower.is_empty() && entry.ext_lower.len() <= 4 {
+        entry.ext_lower.to_ascii_uppercase()
+    } else {
+        entry.category.badge().to_string()
+    };
+
+    ui.painter()
+        .rect_filled(badge_rect, Rounding::same(5.0), badge_color);
+    ui.painter().text(
+        badge_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        badge_text,
+        egui::FontId::proportional(if badge_rect.height() < 24.0 { 9.5 } else { 10.5 }),
+        Color32::WHITE,
     );
 }
 

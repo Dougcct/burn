@@ -4,8 +4,8 @@
 |---|---|
 | **Código do Documento** | `POP-TI-001` |
 | **Título** | Compilação, Implantação, Operação e Manutenção do Aplicativo Burn (`burn.exe`) |
-| **Versão do POP** | `1.0` |
-| **Versão do Software** | `Burn v1.0.0` |
+| **Versão do POP** | `1.1` |
+| **Versão do Software** | `Burn v1.1.0` |
 | **Data de Emissão** | `29/12/2026` |
 | **Periodicidade de Revisão** | Anual ou a cada nova versão `MINOR`/`MAJOR` |
 | **Responsável Técnico** | Equipe de Desenvolvimento / TI |
@@ -92,13 +92,12 @@ Aplica-se a todas as estações de trabalho com **Microsoft Windows 10 ou Window
 1. Abrir o **Burn** pelo atalho.
    - A partir da segunda abertura, o cache é carregado em milissegundos e a caixa de busca já recebe foco automático.
 2. Digitar o nome ou trecho do arquivo procurado (ex.: `contrato 2026 ext:pdf`).
-3. Utilizar os chips de categoria (**Documentos**, **Planilhas**, **Imagens**, etc.) ou seletor de unidades (`C:`, `D:`, `A:`, `U:`) para refinar a visão.
-4. Conferir o destaque colorido do nome, o caminho completo e, quando aplicável, a prévia rápida no painel direito.
-5. Executar a ação desejada:
-   - `Enter` ou duplo clique → Abre o arquivo no programa padrão.
-   - `Ctrl + Enter` ou botão **Pasta** → Abre o Windows Explorer com o arquivo já selecionado.
-   - `Ctrl + Shift + C` ou botão **Copiar** → Copia o caminho completo.
-6. Caso um arquivo tenha sido criado ou movido há poucos segundos e ainda não conste no índice, pressionar **`F5`** para reindexação rápida.
+3. Utilizar os chips de categoria (**Documentos**, **Planilhas**, **Imagens**, etc.), filtro de **Data** (`Hoje`, `Últimos 7 dias`, `Últimos 30 dias`, `Este ano`), seletor de unidades (`C:`, `D:`, `A:`, `U:`) ou alternar entre **Modo: Lista** e **Modo: Tabela**.
+4. Para pesquisar texto **dentro** dos arquivos (`.sql`, `.log`, `.txt`, `.csv`, código), clicar em **Conteúdo** (ou digitar `conteudo:termo`) e clicar em **Pesquisar Conteúdo**.
+5. Conferir o destaque colorido, a prévia visual (imagens) ou prévia UTF-8 (texto) no painel direito e clicar com o **botão direito** para ações avançadas (**Abrir no VS Code**, **Abrir Terminal na Pasta**, **★ Fixar nos Favoritos**, **Copiar Nome/Pasta**).
+6. Para gerar relatórios de auditoria ou listagens, clicar em **Exportar ▾** → **Exportar CSV (Excel PT-BR)** ou **Exportar TXT**.
+7. Para ajustar pastas excluídas ou adicionar pastas extras (inclusive compartilhamentos `\\servidor\pasta`), clicar em **Configurações** → **Salvar e Reindexar**.
+8. Caso um arquivo tenha sido criado ou movido há poucos segundos e ainda não conste no índice, pressionar **`F5`** para reindexação rápida.
 
 ---
 
@@ -152,3 +151,4 @@ Quando houver necessidade de redefinir completamente o índice ou restaurar pref
 | Versão | Data | Autor | Descrição da Alteração |
 |---|---|---|---|
 | `1.0` | `29/12/2026` | Equipe Burn | Emissão inicial do POP para a versão `v1.0.0` do aplicativo Burn. |
+| `1.1` | `29/12/2026` | Equipe Burn | Atualização para `v1.1.0`: modo Tabela, prévia de imagens, busca por conteúdo (Grep), filtro de data, favoritos, histórico, exportação CSV/TXT, ações extras e janela de Configurações. |

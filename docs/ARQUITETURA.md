@@ -15,22 +15,25 @@ flowchart TB
         APP["ui/mod.rs\n(BurnApp / eframe::App)"]
         SB["ui/search_bar.rs"]
         RL["ui/results_list.rs\n(ScrollArea Virtualizado)"]
-        INSP["ui/inspector.rs\n(Metadados + Prévia UTF-8)"]
+        INSP["ui/inspector.rs\n(Metadados + Prévia Imagem/Texto)"]
+        CFG_UI["ui/settings_modal.rs\n(Modal de Configurações)"]
         TH["ui/theme.rs\n(Paletas + LayoutJob)"]
     end
 
     subgraph Engine["Núcleo de Busca e Indexação"]
         QP["query.rs\n(Parser de Operadores)"]
-        SE["search.rs\n(Busca Paralela + Ranking)"]
+        SE["search.rs\n(Busca Paralela + Data + Ranking)"]
+        CS["content_search.rs\n(Grep Paralelo de Conteúdo)"]
         IDX["indexer.rs\n(ThreadPool + Streaming)"]
         MOD["model.rs\n(FileEntry Compacto)"]
     end
 
     subgraph Platform["Integração Windows & Persistência"]
         DRV["drives.rs\n(Win32 GetLogicalDrives)"]
-        ACT["actions.rs\n(Shell Open / Explorer /select)"]
+        ACT["actions.rs\n(Shell / Explorer / VS Code / Terminal)"]
+        EXP["export.rs\n(Exportação CSV BOM / TXT)"]
         CACHE["cache.rs\n(Formato Binário BURN v1)"]
-        CFG["config.rs\n(config.json)"]
+        CFG["config.rs\n(config.json + Favoritos/Histórico)"]
     end
 
     MAIN --> APP
@@ -121,4 +124,7 @@ O cálculo de destaque (`compute_highlight_mask`) é executado **apenas para as 
 
 - **Reparse Points / Junctions:** O indexador inspeciona `FILE_ATTRIBUTE_REPARSE_POINT (0x0400)` via `std::os::windows::fs::MetadataExt` e não entra recursivamente em links simbólicos/junctions, prevenindo ciclos infinitos no NTFS (como `C:\Documents and Settings`).
 - **Exclusões Inteligentes Padrão:** Ignora por padrão `$Recycle.Bin`, `System Volume Information`, `Windows\WinSxS`, `node_modules` e `.git` (configurável em `config.json`).
-- **Prévia Segura:** A prévia lateral limita a leitura a `16 KB` (`Read::take`) e detecta bytes nulos (`0x00`) nos primeiros 512 bytes para bloquear arquivos binários disfarçados.
+- **Prévia Segura (Texto e Imagem):**
+  - A prévia de texto limita a leitura a `16 KB` (`Read::take`) e detecta bytes nulos (`0x00`) nos primeiros 512 bytes para bloquear arquivos binários disfarçados.
+  - A prévia de imagens (`PNG`, `JPG`, `WEBP`, `BMP`, `GIF`, `ICO`) recusa arquivos acima de `20 MB` e gera miniaturas redimensionadas em memória (máximo `512×512 px`) antes de enviar à GPU.
+  - A busca por conteúdo (`content_search.rs`) limita cada arquivo a `4 MB`, ignora binários e executa em pool `rayon` dedicado com cancelamento cooperativo.

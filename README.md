@@ -2,7 +2,7 @@
 
 ![Linguagem: Rust](https://img.shields.io/badge/Linguagem-Rust%20100%25-orange?style=flat-square)
 ![Plataforma: Windows](https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20(.exe)-0078D6?style=flat-square)
-![Versão: 1.0.0](https://img.shields.io/badge/Vers%C3%A3o-1.0.0-brightgreen?style=flat-square)
+![Versão: 1.1.0](https://img.shields.io/badge/Vers%C3%A3o-1.1.0-brightgreen?style=flat-square)
 ![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-blue?style=flat-square)
 
 **Burn** é um aplicativo nativo para Windows (`burn.exe`), desenvolvido **exclusivamente em Rust**, projetado para localizar qualquer arquivo ou pasta em discos locais (`C:\`, `D:\`, `A:\`, etc.) e unidades de rede (`U:\`) de forma **extremamente rápida** e com **alta visibilidade visual**.
@@ -17,9 +17,16 @@ Sem Electron, sem WebView, sem runtime externo: um único executável `.exe` lev
 - **Alta Visibilidade Visual:**
   - Destaque colorido exato dos caracteres pesquisados no nome do arquivo e no caminho completo (100% seguro para acentuação em português).
   - Badges coloridos por categoria/extensão (`PDF`, `XLSX`, `DOCX`, `DIR`, `IMG`, `EXE`, `ZIP`, `COD`).
-  - Lista virtualizada a 60 FPS (renderiza apenas as linhas visíveis na janela).
-  - Painel lateral de **Detalhes e Prévia Instantânea UTF-8** para arquivos de texto, código, logs, SQL, JSON, CSV e configurações.
+  - Alternância entre **Modo Lista Detalhada (2 linhas)** e **Modo Tabela Compacta (colunas alinhadas)**, ambos virtualizados a 60 FPS.
+  - Painel lateral de **Detalhes, Prévia Visual de Imagens (`PNG`, `JPG`, `WEBP`, `BMP`, `GIF`, `ICO`) e Prévia Instantânea UTF-8** para texto, código, logs, SQL, JSON e CSV.
+  - **Histórico de Buscas Recentes** (últimas 15 consultas) e barra expansível de **★ Favoritos / Itens Fixados**.
   - Alternância entre **Tema Escuro (padrão)** e **Tema Claro**.
+- **Ferramentas Extras de Produtividade:**
+  - **Busca Dentro do Conteúdo (Modo Grep):** pesquisa paralela multi-thread dentro de arquivos `.txt`, `.sql`, `.csv`, `.log`, `.json`, `.md` e código-fonte com exibição do número da linha e trecho encontrado.
+  - **Filtro Rápido por Data de Modificação:** `Hoje`, `Últimos 7 dias`, `Últimos 30 dias` e `Este ano` (na barra ou via `data:hoje`, `data:7d`, `data:30d`, `data:ano`).
+  - **Exportação em 1 Clique:** exporta os resultados filtrados para **CSV (UTF-8 com BOM para Excel PT-BR)** ou **TXT**.
+  - **Menu de Contexto Completo (Botão Direito):** Abrir, Explorer, Pasta Pai, **Abrir no VS Code**, **Abrir Terminal na Pasta**, Copiar Caminho, Copiar Nome, Copiar Pasta e **★ Fixar nos Favoritos**.
+  - **Janela de Configurações na Interface:** adicione/remova pastas extras para indexação, gerencie pastas excluídas, ajuste limites e limpe histórico/cache sem editar JSON manualmente.
 - **Indexação Paralela com Streaming + Cache Binário:**
   - Detecta automaticamente todas as unidades do Windows via Win32 API (`GetLogicalDrives` / `GetDriveTypeW`).
   - Indexa todos os discos locais em paralelo e envia lotes em tempo real para a tela (você já pesquisa antes mesmo de terminar).
@@ -47,8 +54,10 @@ Você pode digitar palavras livres ou combinar filtros avançados na barra de bu
 | `file:` ou `arquivo:` | Apenas arquivos |
 | `path:financeiro` | Itens cujo caminho completo contenha `financeiro` |
 | `>10mb` / `<500kb` | Arquivos maiores que 10 MB ou menores que 500 KB |
+| `data:hoje` / `data:7d` / `data:30d` / `data:ano` | Filtra pela data da última modificação |
+| `conteudo:"SELECT *"` ou botão **Conteúdo** | Pesquisa texto **dentro** de arquivos de texto/código/SQL/LOG |
 | `rf26` | Busca difusa (encontra `relatorio_financeiro_2026.xlsx`) |
-| `relatorio d: ext:xlsx >1mb` | Combinação de todos os filtros simultaneamente |
+| `relatorio d: ext:xlsx data:7d >1mb` | Combinação de todos os filtros simultaneamente |
 
 ---
 
@@ -103,14 +112,17 @@ Burn/
 │   ├── indexer.rs               # Varredura multi-thread paralela com streaming e cancelamento
 │   ├── query.rs                 # Parser de consultas avançadas e operadores
 │   ├── search.rs                # Motor de busca paralela, ranking e máscara Unicode de destaque
-│   ├── actions.rs               # Ações do Windows Shell (abrir arquivo, explorer /select)
-│   ├── format.rs                # Formatação PT-BR (tamanho, data, contadores) e prévia UTF-8
+│   ├── content_search.rs        # Busca paralela dentro do conteúdo de arquivos (modo Grep)
+│   ├── export.rs                # Exportação de resultados para CSV (Excel PT-BR) e TXT
+│   ├── actions.rs               # Ações do Windows Shell (abrir, Explorer, VS Code, Terminal)
+│   ├── format.rs                # Formatação PT-BR, prévia UTF-8 e miniatura de imagens
 │   └── ui/
 │       ├── mod.rs               # Loop principal da aplicação eframe::App e atalhos
 │       ├── theme.rs             # Paletas Escuro/Claro e construtor de texto destacado
-│       ├── search_bar.rs        # Cabeçalho, barra de busca, chips e seletor de unidades
-│       ├── results_list.rs      # Lista virtualizada de alta visibilidade
-│       └── inspector.rs         # Painel lateral de metadados e prévia rápida
+│       ├── search_bar.rs        # Cabeçalho, barra de busca, histórico, Grep, favoritos e filtros
+│       ├── results_list.rs      # Lista Detalhada e Tabela Compacta com menu de contexto
+│       ├── inspector.rs         # Painel lateral de metadados, prévia de imagens e texto
+│       └── settings_modal.rs    # Janela modal de Configurações (pastas extras/excluídas)
 ├── tests/
 │   └── search_integration.rs    # Teste de integração ponta a ponta (Index -> Cache -> Busca)
 ├── Cargo.toml                   # Manifesto Rust e otimizações LTO de release

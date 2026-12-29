@@ -55,17 +55,25 @@ Bem-vindo ao **Burn**! Este guia prático mostra como encontrar qualquer arquivo
 | Arquivos maiores que 50 MB | `>50mb` |
 | Arquivos menores que 100 KB | `<100kb` |
 | Arquivos dentro de uma pasta específica | `path:projetos\burn` |
+| Modificados hoje / últimos 7 dias / este ano | `data:hoje`, `data:7d`, `data:30d`, `data:ano` |
+| Buscar texto **dentro** dos arquivos (Grep) | `conteudo:faturamento` ou botão **Conteúdo** |
 | Nome com espaços exatos | `"ata de reuniao"` |
 
 ---
 
-## 4. Ações Imediatas sobre o Arquivo Encontrado
+## 4. Ações Imediatas e Ferramentas Extras
 
-Ao clicar em um resultado (ou navegar com `↑` / `↓`), você pode:
+Ao clicar em um resultado (ou clicar com o **botão direito** em qualquer linha), você pode:
 - **Abrir o arquivo:** pressione `Enter`, dê **duplo clique** na linha ou clique em **Abrir**.
-- **Abrir a pasta com o arquivo já selecionado no Explorer:** pressione `Ctrl + Enter` ou clique em **Pasta** / **Mostrar no Explorer**.
-- **Copiar o caminho completo:** pressione `Ctrl + Shift + C` ou clique em **Copiar**.
-- **Ler o conteúdo sem abrir outro programa:** arquivos de texto (`.txt`, `.log`, `.sql`, `.csv`, `.json`, `.md`, `.ini`, código-fonte) exibem uma **Prévia Rápida** automática no painel direito!
+- **Abrir a pasta com o arquivo já selecionado no Explorer:** pressione `Ctrl + Enter` ou clique em **Pasta** / **Explorer**.
+- **Abrir no VS Code ou abrir Terminal na pasta:** disponíveis tanto no painel lateral quanto no menu do botão direito.
+- **Copiar Caminho Completo, Nome ou Pasta Pai:** pressione `Ctrl + Shift + C` ou escolha no menu de contexto.
+- **★ Fixar nos Favoritos:** fixe arquivos ou pastas usados diariamente para acessá-los em 1 clique na barra `★ Favoritos`.
+- **Histórico de Buscas Recentes:** clique em **Histórico ▾** ao lado da caixa de busca para reutilizar rapidamente suas últimas 15 consultas.
+- **Modo Lista vs Modo Tabela:** alterne em 1 clique no topo entre Lista Detalhada (2 linhas) e Tabela Compacta (colunas).
+- **Exportar Resultados:** clique em **Exportar ▾** para salvar a lista atual em **CSV (pronto para Excel PT-BR)** ou **TXT** na sua Área de Trabalho.
+- **Prévia Instantânea de Imagens e Texto:** imagens (`PNG`, `JPG`, `WEBP`, `BMP`, `GIF`, `ICO`) exibem miniatura com resolução original; arquivos de texto (`.txt`, `.log`, `.sql`, `.csv`, `.json`, `.md`, código-fonte) exibem prévia UTF-8 automática!
+- **Configurações na Interface:** clique em **Configurações** para adicionar pastas extras para indexar, editar pastas excluídas ou limpar cache/histórico.
 
 ---
 

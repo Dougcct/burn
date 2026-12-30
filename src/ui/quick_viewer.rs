@@ -144,9 +144,49 @@ impl Default for QuickViewer {
 }
 
 impl QuickViewer {
-    /// Indica se o visualizador integrado está aberto no momento.
+    /// Indica se o visualizador integrado está aberto no momento (incluindo vídeo na janela VLC nativa).
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// Indica se há uma janela modal flutuante do visualizador aberta dentro do Burn.
+    ///
+    /// Vídeos reproduzem exclusivamente na janela nativa unificada `Burn VLC Player`
+    /// (sem janela modal duplicada no Burn), exceto quando ocorre erro de codec.
+    pub fn is_modal_open(&self) -> bool {
+        if !self.open {
+            return false;
+        }
+        if self.kind == QuickViewKind::Video {
+            if let ViewerPayload::Media(state) = &self.payload {
+                return state.controller.snapshot().error.is_some();
+            }
+            return false;
+        }
+        true
+    }
+
+    /// Nome do vídeo atualmente em reprodução na janela nativa `Burn VLC Player`.
+    pub fn active_video_name(&self) -> Option<&str> {
+        if !self.open || self.kind != QuickViewKind::Video {
+            return None;
+        }
+        if let ViewerPayload::Media(state) = &self.payload {
+            let snap = state.controller.snapshot();
+            if !snap.closed && snap.error.is_none() {
+                return Some(&self.name);
+            }
+        }
+        None
+    }
+
+    /// Traz para frente a janela nativa do `Burn VLC Player` quando houver vídeo ativo.
+    pub fn focus_active_video(&self) {
+        if self.open && self.kind == QuickViewKind::Video {
+            if let ViewerPayload::Media(state) = &self.payload {
+                state.controller.bring_to_front();
+            }
+        }
     }
 
     /// Tipo de mídia atualmente aberta no visualizador.
@@ -200,6 +240,10 @@ impl QuickViewer {
     }
 
     /// Renderiza o visualizador integrado como janela modal flutuante responsiva.
+    ///
+    /// Para vídeos, todos os controles já ficam embutidos na janela nativa unificada
+    /// `Burn VLC Player`; portanto nenhuma janela duplicada é exibida no Burn durante
+    /// a reprodução normal (apenas em caso de erro de codec para oferecer fallback).
     pub fn show(
         &mut self,
         ctx: &egui::Context,
@@ -211,7 +255,22 @@ impl QuickViewer {
             return None;
         }
 
-        // Atalho Esc fecha o visualizador rapidamente (e para áudio/vídeo).
+        // Vídeo usa apenas a janela nativa unificada Burn VLC Player (sem deck duplicado).
+        if self.kind == QuickViewKind::Video {
+            if let ViewerPayload::Media(state) = &self.payload {
+                let snap = state.controller.snapshot();
+                if snap.closed {
+                    self.close();
+                    return None;
+                }
+                if snap.error.is_none() {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    return None;
+                }
+            }
+        }
+
+        // Atalho Esc fecha o visualizador rapidamente (e para áudio/mídia).
         let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if esc_pressed {
             self.close();
@@ -229,8 +288,7 @@ impl QuickViewer {
 
         let default_size = match self.kind {
             QuickViewKind::Audio => [780.0, 360.0],
-            QuickViewKind::Video => [780.0, 310.0],
-            QuickViewKind::Unsupported => [520.0, 230.0],
+            QuickViewKind::Video | QuickViewKind::Unsupported => [540.0, 230.0],
             QuickViewKind::Text | QuickViewKind::Image => [960.0, 640.0],
         };
 

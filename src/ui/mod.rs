@@ -531,7 +531,7 @@ impl BurnApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.settings_modal.open || self.quick_viewer.is_open() {
+        if self.settings_modal.open || self.quick_viewer.is_modal_open() {
             return;
         }
 
@@ -780,14 +780,16 @@ impl eframe::App for BurnApp {
             self.start_reindex(true);
         }
 
-        // Visualizador Integrado Nativo (Burn Notepad, Galeria, Áudio e Vídeo estilo VLC)
+        // Visualizador Integrado Nativo (Burn Notepad, Galeria, Áudio VLC e Vídeo nativo unificado)
         if self.quick_viewer.is_open() {
             let kind = self.quick_viewer.kind();
-            let siblings = self.viewer_sibling_positions(kind);
-            let has_siblings = siblings.len() > 1;
-            let cur_path = self.quick_viewer.current_path();
-            let playlist: Vec<PlaylistEntry> =
-                if matches!(kind, QuickViewKind::Audio | QuickViewKind::Video) {
+            let (has_siblings, playlist) = if kind == QuickViewKind::Video {
+                (false, Vec::new())
+            } else {
+                let siblings = self.viewer_sibling_positions(kind);
+                let has_sibs = siblings.len() > 1;
+                let cur_path = self.quick_viewer.current_path();
+                let list: Vec<PlaylistEntry> = if kind == QuickViewKind::Audio {
                     siblings
                         .iter()
                         .filter_map(|&(list_pos, entry_index)| {
@@ -805,6 +807,8 @@ impl eframe::App for BurnApp {
                 } else {
                     Vec::new()
                 };
+                (has_sibs, list)
+            };
 
             if let Some(qv_action) = self
                 .quick_viewer
@@ -950,7 +954,10 @@ impl eframe::App for BurnApp {
 
         // Painel Inferior: Barra de Status e Desempenho
         let active_len = self.active_matches().len();
+        let active_video_name = self.quick_viewer.active_video_name().map(str::to_string);
         let mut reveal_exported_path: Option<String> = None;
+        let mut focus_active_video = false;
+        let mut close_active_video = false;
         egui::TopBottomPanel::bottom("burn_status_bar")
             .frame(
                 Frame::none()
@@ -1016,6 +1023,33 @@ impl eframe::App for BurnApp {
                                     .strong()
                                     .color(toast_color),
                             );
+                        } else if let Some(video_name) = &active_video_name {
+                            if ui
+                                .small_button("Fechar")
+                                .on_hover_text("Fechar o Burn VLC Video Player")
+                                .clicked()
+                            {
+                                close_active_video = true;
+                            }
+                            if ui
+                                .small_button("Focar")
+                                .on_hover_text("Trazer a janela de vídeo para frente")
+                                .clicked()
+                            {
+                                focus_active_video = true;
+                            }
+                            let short_name: String = if video_name.chars().count() > 42 {
+                                let head: String = video_name.chars().take(39).collect();
+                                format!("{head}...")
+                            } else {
+                                video_name.clone()
+                            };
+                            ui.label(
+                                RichText::new(format!("Vídeo ativo: {short_name}"))
+                                    .size(11.5)
+                                    .strong()
+                                    .color(palette.accent),
+                            );
                         } else {
                             ui.label(
                                 RichText::new(
@@ -1030,6 +1064,12 @@ impl eframe::App for BurnApp {
             });
         if let Some(exported) = reveal_exported_path {
             self.execute_shell_reveal(&exported);
+        }
+        if focus_active_video {
+            self.quick_viewer.focus_active_video();
+        }
+        if close_active_video {
+            self.quick_viewer.close();
         }
 
         // Painel Lateral Direito: Detalhes, Ações Extras e Prévia (Imagem / Texto)

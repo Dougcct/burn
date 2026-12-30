@@ -4,6 +4,15 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.4.0] - 2026-12-30
+
+### Adicionado
+- **Controle frame a frame `| ( - ) FPS ( + ) |` ([src/media_player.rs](src/media_player.rs), [src/ui/vlc_player.rs](src/ui/vlc_player.rs)):** permite **voltar 1 frame** (`-` ou `,`) e **avançar 1 frame** (`+`, `E` ou `.`) diretamente na barra VLC da janela de vídeo e no deck do Burn.
+- **Janela de vídeo com barra de título escura e ícone oficial do Burn:** aplicada estilização nativa via `DwmSetWindowAttribute` (`DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_CAPTION_COLOR = #1C1C20`, `DWMWA_TEXT_COLOR`, `DWMWA_BORDER_COLOR`) combinando perfeitamente com o layout escuro do player, além do ícone `assets/burn.ico` carregado automaticamente no título e na barra de tarefas.
+- **Duplo clique abre no Visualizador Integrado do Burn:** dar duplo clique em qualquer arquivo suportado (texto, CSV, imagem, áudio ou vídeo) abre instantaneamente no visualizador interno do Burn (e faz fallback automático ao Windows para pastas ou formatos externos).
+- **Menu de contexto atualizado:** adicionada explicitamente a opção **`Visualizar com o padrão do Sistema (Enter)`** no botão direito.
+- **Ordenação padrão por Modificados mais recentes + Ordenação completa por coluna:** os resultados agora iniciam sempre em **`Modificado (Recentes)`**, podendo ser ordenados pelo seletor **`Ordenar:`** ou clicando diretamente em qualquer cabeçalho do Modo Tabela (**`TIPO`**, **`NOME`**, **`CAMINHO`**, **`TAMANHO`**, **`MODIFICADO`**), com persistência da preferência em `config.json`.
+
 ## [1.3.2] - 2026-12-30
 
 ### Corrigido

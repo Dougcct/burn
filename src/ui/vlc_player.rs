@@ -215,12 +215,35 @@ pub fn show_vlc_player(
                         if vlc_pill_button(ui, "Tela Cheia (F)", false).clicked() {
                             state.controller.toggle_fullscreen();
                         }
-                        if vlc_pill_button(ui, "+1 Quadro (E)", false)
-                            .on_hover_text("Avançar exatamente 1 quadro (Frame Step)")
-                            .clicked()
-                        {
-                            state.controller.frame_step();
-                        }
+                        // Grupo | ( - ) FPS ( + ) |
+                        Frame::none()
+                            .fill(Color32::from_rgb(22, 22, 26))
+                            .stroke(Stroke::new(1.0_f32, VLC_BORDER))
+                            .rounding(Rounding::same(6.0))
+                            .inner_margin(Margin::symmetric(4.0, 2.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    if vlc_small_icon_btn(ui, 24.0, "-", false)
+                                        .on_hover_text("Voltar 1 quadro (,)")
+                                        .clicked()
+                                    {
+                                        state.controller.frame_step_back();
+                                    }
+                                    ui.label(
+                                        RichText::new("FPS")
+                                            .size(11.0)
+                                            .strong()
+                                            .color(VLC_ORANGE),
+                                    );
+                                    if vlc_small_icon_btn(ui, 24.0, "+", false)
+                                        .on_hover_text("Avançar 1 quadro (E ou .)")
+                                        .clicked()
+                                    {
+                                        state.controller.frame_step();
+                                    }
+                                });
+                            });
                         if vlc_pill_button(ui, "Focar Vídeo", true)
                             .on_hover_text("Trazer a janela de vídeo para frente")
                             .clicked()
@@ -612,6 +635,12 @@ fn handle_vlc_shortcuts(
         }
         if i.key_pressed(egui::Key::E) && state.controller.is_video {
             state.controller.frame_step();
+        }
+        if i.key_pressed(egui::Key::Period) && state.controller.is_video {
+            state.controller.frame_step();
+        }
+        if i.key_pressed(egui::Key::Comma) && state.controller.is_video {
+            state.controller.frame_step_back();
         }
         if i.key_pressed(egui::Key::F) && state.controller.is_video {
             state.controller.toggle_fullscreen();

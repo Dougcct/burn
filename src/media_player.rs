@@ -62,6 +62,7 @@ enum MediaCmd {
     TogglePlayPause,
     Stop,
     FrameStep,
+    FrameStepBack,
     SeekSecs(f64),
     SeekDelta(f64),
     SetVolume(f32),
@@ -139,9 +140,14 @@ impl MediaPlayerController {
         let _ = self.tx.send(MediaCmd::Stop);
     }
 
-    /// Avança exatamente 1 quadro no vídeo (atalho clássico `E` do VLC).
+    /// Avança exatamente 1 quadro no vídeo (atalho `E` ou `.`).
     pub fn frame_step(&self) {
         let _ = self.tx.send(MediaCmd::FrameStep);
+    }
+
+    /// Volta aproximadamente 1 quadro no vídeo (atalho `,`).
+    pub fn frame_step_back(&self) {
+        let _ = self.tx.send(MediaCmd::FrameStepBack);
     }
 
     pub fn seek_secs(&self, secs: f64) {
@@ -225,6 +231,10 @@ mod win_player {
     use std::time::{Duration, Instant};
     use windows::core::{PCWSTR, PROPVARIANT};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+    };
     use windows::Win32::Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
         CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
@@ -244,19 +254,22 @@ mod win_player {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, LoadCursorW,
-        MoveWindow, PeekMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
-        SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW,
-        CS_VREDRAW, GWLP_USERDATA, GWL_STYLE, HWND_TOP, IDC_ARROW, MSG, PM_REMOVE,
+        LoadIconW, LoadImageW, MoveWindow, PeekMessageW, RegisterClassW, SendMessageW,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
+        TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_STYLE, HWND_TOP,
+        ICON_BIG, ICON_SMALL, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MSG, PM_REMOVE,
         SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
         SW_SHOW, WINDOWPLACEMENT, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SIZE, WNDCLASSW,
-        WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
-        WS_VISIBLE,
+        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETICON,
+        WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW,
+        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
     };
 
     const PARENT_CLASS: &str = "BurnVlcHostWindowClass";
     const VIDEO_CHILD_CLASS: &str = "BurnVlcVideoChildClass";
     const BAR_HEIGHT: i32 = 86;
+    /// Duração aproximada de 1 quadro para retrocesso frame-a-frame (~25–30 fps).
+    const FRAME_STEP_BACK_SECS: f64 = 0.04;
 
     const VK_ESCAPE_CODE: usize = 0x1B;
     const VK_SPACE_CODE: usize = 0x20;
@@ -270,6 +283,8 @@ mod win_player {
     const VK_M_CODE: usize = 0x4D;
     const VK_S_CODE: usize = 0x53;
     const VK_F11_CODE: usize = 0x7A;
+    const VK_OEM_COMMA_CODE: usize = 0xBC;
+    const VK_OEM_PERIOD_CODE: usize = 0xBE;
 
     // Cores RGB -> COLORREF (0x00BBGGRR)
     const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
@@ -310,7 +325,10 @@ mod win_player {
         rate_dec_btn: RECT,
         rate_reset_btn: RECT,
         rate_inc_btn: RECT,
-        frame_btn: RECT,
+        fps_group: RECT,
+        fps_prev_btn: RECT,
+        fps_label: RECT,
+        fps_next_btn: RECT,
         mute_btn: RECT,
         vol_wedge: RECT,
         fs_btn: RECT,
@@ -337,10 +355,15 @@ mod win_player {
             let fwd10_btn = rect(144, row_y + 2, 184, row_y + btn_h - 2);
 
             let loop_btn = rect(196, row_y + 2, 244, row_y + btn_h - 2);
-            let rate_dec_btn = rect(254, row_y + 2, 278, row_y + btn_h - 2);
-            let rate_reset_btn = rect(280, row_y + 2, 330, row_y + btn_h - 2);
-            let rate_inc_btn = rect(332, row_y + 2, 356, row_y + btn_h - 2);
-            let frame_btn = rect(366, row_y + 2, 426, row_y + btn_h - 2);
+            let rate_dec_btn = rect(252, row_y + 2, 276, row_y + btn_h - 2);
+            let rate_reset_btn = rect(278, row_y + 2, 326, row_y + btn_h - 2);
+            let rate_inc_btn = rect(328, row_y + 2, 352, row_y + btn_h - 2);
+
+            // Controle agrupado: | ( - ) FPS ( + ) |
+            let fps_group = rect(362, row_y + 1, 466, row_y + btn_h - 1);
+            let fps_prev_btn = rect(365, row_y + 3, 393, row_y + btn_h - 3);
+            let fps_label = rect(394, row_y + 3, 434, row_y + btn_h - 3);
+            let fps_next_btn = rect(435, row_y + 3, 463, row_y + btn_h - 3);
 
             let fs_btn = rect(client_w - 48, row_y + 2, client_w - 14, row_y + btn_h - 2);
             let vol_wedge = rect(client_w - 188, row_y + 3, client_w - 96, row_y + btn_h - 3);
@@ -358,7 +381,10 @@ mod win_player {
                 rate_dec_btn,
                 rate_reset_btn,
                 rate_inc_btn,
-                frame_btn,
+                fps_group,
+                fps_prev_btn,
+                fps_label,
+                fps_next_btn,
                 mute_btn,
                 vol_wedge,
                 fs_btn,
@@ -395,6 +421,7 @@ mod win_player {
         stop_requested: bool,
         toggle_fs_requested: bool,
         frame_step_requested: bool,
+        frame_back_requested: bool,
         toggle_mute_requested: bool,
         seek_abs_secs: Option<f64>,
         seek_delta_secs: f64,
@@ -437,6 +464,7 @@ mod win_player {
             stop_requested: false,
             toggle_fs_requested: false,
             frame_step_requested: false,
+            frame_back_requested: false,
             toggle_mute_requested: false,
             seek_abs_secs: None,
             seek_delta_secs: 0.0,
@@ -556,6 +584,10 @@ mod win_player {
                 win_state.frame_step_requested = false;
                 let _ = unsafe { player.FrameStep() };
             }
+            if win_state.frame_back_requested {
+                win_state.frame_back_requested = false;
+                step_frame_back(&player);
+            }
             if win_state.toggle_mute_requested {
                 win_state.toggle_mute_requested = false;
                 if let Ok(cur) = unsafe { player.GetMute() } {
@@ -615,6 +647,9 @@ mod win_player {
                     }
                     MediaCmd::FrameStep => {
                         let _ = unsafe { player.FrameStep() };
+                    }
+                    MediaCmd::FrameStepBack => {
+                        step_frame_back(&player);
                     }
                     MediaCmd::SeekSecs(secs) => {
                         let pv = PROPVARIANT::from((secs * 10_000_000.0) as i64);
@@ -754,6 +789,12 @@ mod win_player {
         let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
     }
 
+    fn step_frame_back(player: &IMFPMediaPlayer) {
+        let _ = unsafe { player.Pause() };
+        seek_relative(player, -FRAME_STEP_BACK_SECS);
+        let _ = unsafe { player.UpdateVideo() };
+    }
+
     fn update_snapshot(
         player: &IMFPMediaPlayer,
         is_video: bool,
@@ -860,11 +901,14 @@ mod win_player {
             let hinstance = GetModuleHandleW(PCWSTR::null())
                 .map_err(|e| format!("Falha ao obter instância Win32: {e}"))?;
             let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            // Carrega o ícone oficial do Burn embutido como recurso ID 1 no burn.exe
+            let app_icon = LoadIconW(hinstance, PCWSTR(1 as *const u16)).unwrap_or_default();
 
             let parent_wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
                 lpfnWndProc: Some(parent_wnd_proc),
                 hInstance: hinstance.into(),
+                hIcon: app_icon,
                 hCursor: cursor,
                 hbrBackground: CreateSolidBrush(COL_DECK_BG),
                 lpszClassName: PCWSTR(parent_class.as_ptr()),
@@ -899,6 +943,27 @@ mod win_player {
             )
             .map_err(|e| format!("Falha ao criar janela do player: {e}"))?;
 
+            // Aplica ícone (grande e pequeno) + barra de título escura na cor exata do player VLC (#1C1C20)
+            if !app_icon.0.is_null() {
+                SendMessageW(parent_hwnd, WM_SETICON, WPARAM(ICON_BIG as usize), LPARAM(app_icon.0 as isize));
+            }
+            if let Ok(small_ico) = LoadImageW(
+                hinstance,
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                16,
+                16,
+                LR_SHARED | LR_DEFAULTSIZE,
+            ) {
+                SendMessageW(
+                    parent_hwnd,
+                    WM_SETICON,
+                    WPARAM(ICON_SMALL as usize),
+                    LPARAM(small_ico.0 as isize),
+                );
+            }
+            apply_dark_titlebar(parent_hwnd);
+
             let mut rc = RECT::default();
             let _ = GetClientRect(parent_hwnd, &mut rc);
             let video_h = (rc.bottom - BAR_HEIGHT).max(100);
@@ -927,6 +992,38 @@ mod win_player {
             let _ = SetForegroundWindow(parent_hwnd);
             Ok((parent_hwnd, video_hwnd))
         }
+    }
+
+    /// Estiliza a barra de título do Windows 10/11 para combinar exatamente com o layout escuro do player.
+    unsafe fn apply_dark_titlebar(hwnd: HWND) {
+        let dark_mode: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark_mode as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+        let caption_color: u32 = COL_DECK_BG.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            (&caption_color as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let text_color: u32 = COL_TEXT.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TEXT_COLOR,
+            (&text_color as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let border_color: u32 = COL_BORDER.0;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border_color as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 
     fn toggle_window_fullscreen(
@@ -1221,7 +1318,8 @@ mod win_player {
             VK_SPACE_CODE => state.toggle_play_requested = true,
             VK_S_CODE => state.stop_requested = true,
             VK_F_CODE | VK_F11_CODE => state.toggle_fs_requested = true,
-            VK_E_CODE => state.frame_step_requested = true,
+            VK_E_CODE | VK_OEM_PERIOD_CODE => state.frame_step_requested = true,
+            VK_OEM_COMMA_CODE => state.frame_back_requested = true,
             VK_M_CODE => state.toggle_mute_requested = true,
             VK_L_CODE => state.loop_enabled = !state.loop_enabled,
             VK_LEFT_CODE => state.seek_delta_secs -= 10.0,
@@ -1262,8 +1360,12 @@ mod win_player {
             state.rate_set = Some(1.0);
         } else if hit(&layout.rate_inc_btn, pt) {
             state.rate_set = Some((state.rate + 0.25).clamp(0.5, 2.0));
-        } else if hit(&layout.frame_btn, pt) {
+        } else if hit(&layout.fps_prev_btn, pt) {
+            state.frame_back_requested = true;
+        } else if hit(&layout.fps_next_btn, pt) {
             state.frame_step_requested = true;
+        } else if hit(&layout.fps_label, pt) {
+            state.toggle_play_requested = true;
         } else if hit(&layout.mute_btn, pt) {
             state.toggle_mute_requested = true;
         } else if hit(&layout.vol_wedge, pt) {
@@ -1445,7 +1547,31 @@ mod win_player {
             hover_in(&layout.rate_reset_btn, hover),
         );
         draw_vlc_btn(mem_dc, shift_y(layout.rate_inc_btn, y_off), "+", false, hover_in(&layout.rate_inc_btn, hover));
-        draw_vlc_btn(mem_dc, shift_y(layout.frame_btn, y_off), "Frame+", false, hover_in(&layout.frame_btn, hover));
+        // Grupo estilizado: | ( - ) FPS ( + ) |
+        let grp_loc = shift_y(layout.fps_group, y_off);
+        fill_round_rect(mem_dc, grp_loc, 8, rgb(22, 22, 26), COL_BORDER);
+        draw_vlc_btn(
+            mem_dc,
+            shift_y(layout.fps_prev_btn, y_off),
+            "-",
+            false,
+            hover_in(&layout.fps_prev_btn, hover),
+        );
+        let mut fps_lbl_rc = shift_y(layout.fps_label, y_off);
+        draw_text(
+            mem_dc,
+            "FPS",
+            &mut fps_lbl_rc,
+            COL_ORANGE,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+        draw_vlc_btn(
+            mem_dc,
+            shift_y(layout.fps_next_btn, y_off),
+            "+",
+            false,
+            hover_in(&layout.fps_next_btn, hover),
+        );
 
         // Mute (alto-falante vetorial)
         let mute_loc = shift_y(layout.mute_btn, y_off);

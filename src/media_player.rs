@@ -59,11 +59,14 @@ enum MediaCmd {
     Pause,
     TogglePlayPause,
     Stop,
+    FrameStep,
     SeekSecs(f64),
+    SeekDelta(f64),
     SetVolume(f32),
     SetMute(bool),
     SetRate(f32),
     ToggleFullscreen,
+    BringToFront,
     Close,
 }
 
@@ -134,8 +137,18 @@ impl MediaPlayerController {
         let _ = self.tx.send(MediaCmd::Stop);
     }
 
+    /// Avança exatamente 1 quadro no vídeo (atalho clássico `E` do VLC).
+    pub fn frame_step(&self) {
+        let _ = self.tx.send(MediaCmd::FrameStep);
+    }
+
     pub fn seek_secs(&self, secs: f64) {
         let _ = self.tx.send(MediaCmd::SeekSecs(secs.max(0.0)));
+    }
+
+    /// Desloca a reprodução em segundos relativos (ex.: `-10.0` ou `+10.0`).
+    pub fn seek_delta(&self, delta_secs: f64) {
+        let _ = self.tx.send(MediaCmd::SeekDelta(delta_secs));
     }
 
     pub fn set_volume(&self, vol: f32) {
@@ -152,6 +165,11 @@ impl MediaPlayerController {
 
     pub fn toggle_fullscreen(&self) {
         let _ = self.tx.send(MediaCmd::ToggleFullscreen);
+    }
+
+    /// Traz a janela de vídeo para o primeiro plano.
+    pub fn bring_to_front(&self) {
+        let _ = self.tx.send(MediaCmd::BringToFront);
     }
 
     pub fn close(&self) {
@@ -218,23 +236,34 @@ mod win_player {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongPtrW,
-        GetWindowPlacement, PeekMessageW, RegisterClassW, SetWindowLongPtrW, SetWindowPlacement,
-        SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW,
-        GWLP_USERDATA, GWL_STYLE, HWND_TOP, MSG, PM_REMOVE, SWP_FRAMECHANGED, SWP_NOOWNERZORDER,
-        SW_SHOW, WINDOWPLACEMENT, WM_CLOSE, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_PAINT,
-        WM_SIZE, WNDCLASSW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+        GetWindowPlacement, PeekMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW,
+        CS_VREDRAW, GWLP_USERDATA, GWL_STYLE, HWND_TOP, MSG, PM_REMOVE, SWP_FRAMECHANGED,
+        SWP_NOOWNERZORDER, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WM_CLOSE, WM_DESTROY, WM_KEYDOWN,
+        WM_LBUTTONDBLCLK, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+        WS_POPUP, WS_VISIBLE,
     };
 
     const CLASS_NAME: &str = "BurnVideoPlayerWindowClass";
     const VK_ESCAPE_CODE: usize = 0x1B;
     const VK_SPACE_CODE: usize = 0x20;
+    const VK_LEFT_CODE: usize = 0x25;
+    const VK_UP_CODE: usize = 0x26;
+    const VK_RIGHT_CODE: usize = 0x27;
+    const VK_DOWN_CODE: usize = 0x28;
+    const VK_E_CODE: usize = 0x45;
     const VK_F_CODE: usize = 0x46;
+    const VK_M_CODE: usize = 0x4D;
 
     struct WindowState {
         player: Option<IMFPMediaPlayer>,
         should_close: bool,
         toggle_play_requested: bool,
         toggle_fs_requested: bool,
+        frame_step_requested: bool,
+        toggle_mute_requested: bool,
+        seek_delta_secs: f64,
+        volume_delta: f32,
     }
 
     pub fn run_player_thread(
@@ -253,6 +282,10 @@ mod win_player {
             should_close: false,
             toggle_play_requested: false,
             toggle_fs_requested: false,
+            frame_step_requested: false,
+            toggle_mute_requested: false,
+            seek_delta_secs: 0.0,
+            volume_delta: 0.0,
         });
 
         let hwnd = if is_video {
@@ -351,6 +384,32 @@ mod win_player {
                 }
             }
 
+            if win_state.frame_step_requested {
+                win_state.frame_step_requested = false;
+                let _ = unsafe { player.FrameStep() };
+            }
+
+            if win_state.toggle_mute_requested {
+                win_state.toggle_mute_requested = false;
+                if let Ok(cur) = unsafe { player.GetMute() } {
+                    let _ = unsafe { player.SetMute(!cur.as_bool()) };
+                }
+            }
+
+            if win_state.seek_delta_secs.abs() > 0.01 {
+                let delta = win_state.seek_delta_secs;
+                win_state.seek_delta_secs = 0.0;
+                seek_relative(&player, delta);
+            }
+
+            if win_state.volume_delta.abs() > 0.001 {
+                let delta = win_state.volume_delta;
+                win_state.volume_delta = 0.0;
+                if let Ok(cur) = unsafe { player.GetVolume() } {
+                    let _ = unsafe { player.SetVolume((cur + delta).clamp(0.0, 1.0)) };
+                }
+            }
+
             // Processa comandos vindos da interface egui
             let mut close_now = false;
             while let Ok(cmd) = rx.try_recv() {
@@ -367,10 +426,16 @@ mod win_player {
                     MediaCmd::Stop => {
                         let _ = unsafe { player.Stop() };
                     }
+                    MediaCmd::FrameStep => {
+                        let _ = unsafe { player.FrameStep() };
+                    }
                     MediaCmd::SeekSecs(secs) => {
                         let hns = (secs * 10_000_000.0) as i64;
                         let pv = PROPVARIANT::from(hns);
                         let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                    }
+                    MediaCmd::SeekDelta(delta) => {
+                        seek_relative(&player, delta);
                     }
                     MediaCmd::SetVolume(vol) => {
                         let _ = unsafe { player.SetVolume(vol) };
@@ -389,6 +454,14 @@ mod win_player {
                                 &mut saved_placement,
                             );
                             let _ = unsafe { player.UpdateVideo() };
+                        }
+                    }
+                    MediaCmd::BringToFront => {
+                        if is_video && !hwnd.0.is_null() {
+                            unsafe {
+                                let _ = ShowWindow(hwnd, SW_RESTORE);
+                                let _ = SetForegroundWindow(hwnd);
+                            }
                         }
                     }
                     MediaCmd::Close => {
@@ -437,6 +510,22 @@ mod win_player {
                 let _ = unsafe { player.Play() };
             }
         }
+    }
+
+    fn seek_relative(player: &IMFPMediaPlayer, delta_secs: f64) {
+        let cur = unsafe { player.GetPosition(&MFP_POSITIONTYPE_100NS) }
+            .ok()
+            .and_then(|pv| i64::try_from(&pv).ok())
+            .map(|hns| hns as f64 / 10_000_000.0)
+            .unwrap_or(0.0);
+        let dur = unsafe { player.GetDuration(&MFP_POSITIONTYPE_100NS) }
+            .ok()
+            .and_then(|pv| i64::try_from(&pv).ok())
+            .map(|hns| hns as f64 / 10_000_000.0)
+            .unwrap_or(f64::MAX);
+        let target = (cur + delta_secs).clamp(0.0, dur.max(0.0));
+        let pv = PROPVARIANT::from((target * 10_000_000.0) as i64);
+        let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
     }
 
     fn update_snapshot(
@@ -641,15 +730,44 @@ mod win_player {
                     return LRESULT(0);
                 }
                 WM_KEYDOWN => {
-                    if wparam.0 == VK_ESCAPE_CODE {
-                        state.should_close = true;
-                        return LRESULT(0);
-                    } else if wparam.0 == VK_SPACE_CODE {
-                        state.toggle_play_requested = true;
-                        return LRESULT(0);
-                    } else if wparam.0 == VK_F_CODE {
-                        state.toggle_fs_requested = true;
-                        return LRESULT(0);
+                    match wparam.0 {
+                        VK_ESCAPE_CODE => {
+                            state.should_close = true;
+                            return LRESULT(0);
+                        }
+                        VK_SPACE_CODE => {
+                            state.toggle_play_requested = true;
+                            return LRESULT(0);
+                        }
+                        VK_F_CODE => {
+                            state.toggle_fs_requested = true;
+                            return LRESULT(0);
+                        }
+                        VK_E_CODE => {
+                            state.frame_step_requested = true;
+                            return LRESULT(0);
+                        }
+                        VK_M_CODE => {
+                            state.toggle_mute_requested = true;
+                            return LRESULT(0);
+                        }
+                        VK_LEFT_CODE => {
+                            state.seek_delta_secs -= 10.0;
+                            return LRESULT(0);
+                        }
+                        VK_RIGHT_CODE => {
+                            state.seek_delta_secs += 10.0;
+                            return LRESULT(0);
+                        }
+                        VK_UP_CODE => {
+                            state.volume_delta += 0.05;
+                            return LRESULT(0);
+                        }
+                        VK_DOWN_CODE => {
+                            state.volume_delta -= 0.05;
+                            return LRESULT(0);
+                        }
+                        _ => {}
                     }
                 }
                 WM_CLOSE | WM_DESTROY => {

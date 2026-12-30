@@ -8,11 +8,10 @@
 //! - **Burn Video Player:** reprodução acelerada por hardware (MP4/MOV/WMV/AVI/MKV/WEBM) com controles sincronizados e tela cheia.
 
 use crate::format::{format_size, is_previewable_image, is_previewable_text};
-use crate::media_player::{
-    format_duration, is_playable_audio, is_playable_video, MediaPlayerController,
-};
+use crate::media_player::{is_playable_audio, is_playable_video, MediaPlayerController};
 use crate::model::FileEntry;
 use crate::ui::theme::Palette;
+use crate::ui::vlc_player::{show_vlc_player, PlaylistEntry, VlcMediaState, VlcPlayerAction};
 use egui::{Color32, Frame, Margin, RichText, Rounding, ScrollArea, Sense, Stroke, TextureHandle, Vec2};
 use image::DynamicImage;
 use std::fs::{self, File};
@@ -81,13 +80,14 @@ pub enum QuickViewerAction {
     RevealInExplorer(String),
     CopyText(String, String),
     NavigateSibling(isize),
+    SelectTrack { list_pos: usize, entry_index: usize },
     Toast(String, bool),
 }
 
 enum ViewerPayload {
     Text(TextViewerState),
     Image(ImageViewerState),
-    Media(MediaViewerState),
+    Media(VlcMediaState),
     Unsupported,
 }
 
@@ -116,18 +116,11 @@ struct ImageViewerState {
     error: Option<String>,
 }
 
-struct MediaViewerState {
-    controller: MediaPlayerController,
-    seeking_secs: Option<f64>,
-    volume_ui: f32,
-    muted_ui: bool,
-    rate_ui: f32,
-}
-
 /// Estado completo da janela do Visualizador Integrado do Burn.
 pub struct QuickViewer {
     open: bool,
     path: String,
+    dir: String,
     name: String,
     ext_lower: String,
     size: u64,
@@ -140,6 +133,7 @@ impl Default for QuickViewer {
         Self {
             open: false,
             path: String::new(),
+            dir: String::new(),
             name: String::new(),
             ext_lower: String::new(),
             size: 0,
@@ -181,6 +175,7 @@ impl QuickViewer {
 
         self.open = true;
         self.path = full_path.clone();
+        self.dir = entry.dir.clone();
         self.name = entry.name.clone();
         self.ext_lower = entry.ext_lower.clone();
         self.size = entry.size;
@@ -194,28 +189,12 @@ impl QuickViewer {
             QuickViewKind::Image => {
                 ViewerPayload::Image(load_image_state(ctx, Path::new(&full_path)))
             }
-            QuickViewKind::Audio => ViewerPayload::Media(MediaViewerState {
-                controller: MediaPlayerController::open(
-                    Path::new(&full_path),
-                    entry.name.clone(),
-                    false,
-                ),
-                seeking_secs: None,
-                volume_ui: 0.85,
-                muted_ui: false,
-                rate_ui: 1.0,
-            }),
-            QuickViewKind::Video => ViewerPayload::Media(MediaViewerState {
-                controller: MediaPlayerController::open(
-                    Path::new(&full_path),
-                    entry.name.clone(),
-                    true,
-                ),
-                seeking_secs: None,
-                volume_ui: 0.85,
-                muted_ui: false,
-                rate_ui: 1.0,
-            }),
+            QuickViewKind::Audio => ViewerPayload::Media(VlcMediaState::new(
+                MediaPlayerController::open(Path::new(&full_path), entry.name.clone(), false),
+            )),
+            QuickViewKind::Video => ViewerPayload::Media(VlcMediaState::new(
+                MediaPlayerController::open(Path::new(&full_path), entry.name.clone(), true),
+            )),
             QuickViewKind::Unsupported => ViewerPayload::Unsupported,
         };
     }
@@ -226,6 +205,7 @@ impl QuickViewer {
         ctx: &egui::Context,
         palette: Palette,
         has_siblings: bool,
+        playlist: &[PlaylistEntry],
     ) -> Option<QuickViewerAction> {
         if !self.open {
             return None;
@@ -248,8 +228,8 @@ impl QuickViewer {
         let mut close_clicked = false;
 
         let default_size = match self.kind {
-            QuickViewKind::Audio => [640.0, 320.0],
-            QuickViewKind::Video => [660.0, 290.0],
+            QuickViewKind::Audio => [780.0, 360.0],
+            QuickViewKind::Video => [780.0, 310.0],
             QuickViewKind::Unsupported => [520.0, 230.0],
             QuickViewKind::Text | QuickViewKind::Image => [960.0, 640.0],
         };
@@ -313,18 +293,38 @@ impl QuickViewer {
                         );
                     }
                     ViewerPayload::Media(state) => {
-                        let closed_externally = show_media_viewer(
+                        let (closed_externally, vlc_action) = show_vlc_player(
                             ui,
                             &self.name,
+                            &self.dir,
                             &self.ext_lower,
                             self.size,
                             state,
-                            has_siblings,
-                            palette,
-                            &mut action,
+                            playlist,
                         );
                         if closed_externally {
                             close_clicked = true;
+                        }
+                        if let Some(act) = vlc_action {
+                            match act {
+                                VlcPlayerAction::NavigateDelta(d) => {
+                                    action = Some(QuickViewerAction::NavigateSibling(d));
+                                }
+                                VlcPlayerAction::SelectTrack {
+                                    list_pos,
+                                    entry_index,
+                                } => {
+                                    action = Some(QuickViewerAction::SelectTrack {
+                                        list_pos,
+                                        entry_index,
+                                    });
+                                }
+                                VlcPlayerAction::OpenExternal => {
+                                    action = Some(QuickViewerAction::OpenExternal(
+                                        self.path.clone(),
+                                    ));
+                                }
+                            }
                         }
                     }
                     ViewerPayload::Unsupported => {
@@ -895,257 +895,4 @@ fn show_image_viewer(
             Color32::WHITE,
         );
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn show_media_viewer(
-    ui: &mut egui::Ui,
-    name: &str,
-    ext_lower: &str,
-    size: u64,
-    state: &mut MediaViewerState,
-    has_siblings: bool,
-    palette: Palette,
-    action: &mut Option<QuickViewerAction>,
-) -> bool {
-    let snap = state.controller.snapshot();
-    if snap.closed {
-        return true;
-    }
-
-    // Atalho Espaço alterna Play/Pause dentro do player
-    if ui.input(|i| i.key_pressed(egui::Key::Space)) {
-        state.controller.toggle_play_pause();
-    }
-
-    if let Some(err) = &snap.error {
-        Frame::none()
-            .fill(palette.bg_input)
-            .stroke(Stroke::new(1.0_f32, palette.warning))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(14.0, 12.0))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new("Não foi possível reproduzir internamente")
-                        .size(14.0)
-                        .strong()
-                        .color(palette.warning),
-                );
-                ui.add_space(4.0);
-                ui.label(RichText::new(err).size(12.0).color(palette.text_secondary));
-            });
-        return false;
-    }
-
-    // Cartão principal do player (Áudio ou Controle Sincronizado de Vídeo)
-    Frame::none()
-        .fill(palette.bg_input)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .rounding(Rounding::same(10.0))
-        .inner_margin(Margin::symmetric(16.0, 14.0))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let tag = if state.controller.is_video {
-                    "VÍDEO"
-                } else {
-                    "ÁUDIO"
-                };
-                Frame::none()
-                    .fill(palette.accent)
-                    .rounding(Rounding::same(6.0))
-                    .inner_margin(Margin::symmetric(8.0, 4.0))
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(tag).size(10.5).strong().color(Color32::WHITE));
-                    });
-
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new(name)
-                            .size(15.5)
-                            .strong()
-                            .color(palette.text_primary),
-                    );
-                    let mut meta_str = format!(
-                        ".{} • {}",
-                        ext_lower.to_ascii_uppercase(),
-                        format_size(size)
-                    );
-                    if let Some((vw, vh)) = snap.video_size {
-                        meta_str.push_str(&format!(" • {vw} × {vh} px"));
-                    }
-                    let status_txt = if snap.playing {
-                        "Reproduzindo"
-                    } else if snap.paused {
-                        "Pausado"
-                    } else if snap.stopped {
-                        "Parado"
-                    } else {
-                        "Carregando..."
-                    };
-                    meta_str.push_str(&format!(" • {status_txt}"));
-                    ui.label(RichText::new(meta_str).size(11.5).color(palette.text_secondary));
-                });
-            });
-
-            // Visualizador animado de barras para áudio
-            if !state.controller.is_video {
-                ui.add_space(12.0);
-                let (eq_rect, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 44.0),
-                    Sense::hover(),
-                );
-                ui.painter()
-                    .rect_filled(eq_rect, Rounding::same(6.0), palette.bg_app);
-
-                let bar_count = 32usize;
-                let t = ui.input(|i| i.time);
-                let gap = 4.0_f32;
-                let bar_w = ((eq_rect.width() - 16.0) / bar_count as f32 - gap).max(3.0);
-
-                for i in 0..bar_count {
-                    let phase = t * 5.2 + i as f64 * 0.45;
-                    let amp = if snap.playing && !snap.muted {
-                        let wave = ((phase.sin() * 0.5 + 0.5) * 0.65
-                            + ((phase * 1.7 + 1.1).cos() * 0.5 + 0.5) * 0.35)
-                            as f32;
-                        (0.18 + wave * 0.82 * state.volume_ui.max(0.25)).clamp(0.1, 1.0)
-                    } else {
-                        0.12
-                    };
-                    let bh = (eq_rect.height() - 10.0) * amp;
-                    let x = eq_rect.left() + 8.0 + i as f32 * (bar_w + gap);
-                    let r = egui::Rect::from_min_max(
-                        egui::pos2(x, eq_rect.bottom() - 5.0 - bh),
-                        egui::pos2(x + bar_w, eq_rect.bottom() - 5.0),
-                    );
-                    let bar_color = if i % 3 == 0 {
-                        palette.hl_fg
-                    } else {
-                        palette.accent
-                    };
-                    ui.painter().rect_filled(r, Rounding::same(2.0), bar_color);
-                }
-            }
-
-            ui.add_space(12.0);
-
-            // Barra de tempo (Timeline Scrubber)
-            let duration = snap.duration_secs.max(0.1);
-            let mut display_pos = state.seeking_secs.unwrap_or(snap.position_secs).clamp(0.0, duration);
-
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format_duration(display_pos))
-                        .size(12.0)
-                        .monospace()
-                        .color(palette.text_primary),
-                );
-
-                let slider_w = (ui.available_width() - 62.0).max(120.0);
-                ui.spacing_mut().slider_width = slider_w;
-                let slider_resp = ui.add(
-                    egui::Slider::new(&mut display_pos, 0.0..=duration)
-                        .show_value(false)
-                        .trailing_fill(true),
-                );
-
-                if slider_resp.dragged() {
-                    state.seeking_secs = Some(display_pos);
-                }
-                if slider_resp.drag_stopped()
-                    || (slider_resp.changed() && !slider_resp.dragged())
-                {
-                    state.controller.seek_secs(display_pos);
-                    state.seeking_secs = None;
-                }
-
-                ui.label(
-                    RichText::new(format_duration(snap.duration_secs))
-                        .size(12.0)
-                        .monospace()
-                        .color(palette.text_muted),
-                );
-            });
-
-            ui.add_space(10.0);
-
-            // Controles de transporte + Volume + Velocidade
-            ui.horizontal_wrapped(|ui| {
-                if has_siblings && ui.button("Anterior").clicked() {
-                    *action = Some(QuickViewerAction::NavigateSibling(-1));
-                }
-
-                let play_label = if snap.playing {
-                    "Pausar (Espaço)"
-                } else {
-                    "Reproduzir (Espaço)"
-                };
-                let play_btn = egui::Button::new(
-                    RichText::new(play_label).strong().color(Color32::WHITE),
-                )
-                .fill(palette.accent)
-                .rounding(Rounding::same(6.0));
-                if ui.add(play_btn).clicked() {
-                    state.controller.toggle_play_pause();
-                }
-
-                if ui.button("Parar").clicked() {
-                    state.controller.stop();
-                }
-
-                if has_siblings && ui.button("Próxima").clicked() {
-                    *action = Some(QuickViewerAction::NavigateSibling(1));
-                }
-
-                if state.controller.is_video && ui.button("Tela Cheia (F)").clicked() {
-                    state.controller.toggle_fullscreen();
-                }
-
-                ui.separator();
-
-                let mute_label = if state.muted_ui { "Mudo: SIM" } else { "Volume" };
-                if ui.selectable_label(state.muted_ui, mute_label).clicked() {
-                    state.muted_ui = !state.muted_ui;
-                    state.controller.set_mute(state.muted_ui);
-                }
-
-                ui.spacing_mut().slider_width = 88.0;
-                let mut vol_pct = (state.volume_ui * 100.0).round();
-                if ui
-                    .add(egui::Slider::new(&mut vol_pct, 0.0..=100.0).suffix("%"))
-                    .changed()
-                {
-                    state.volume_ui = vol_pct / 100.0;
-                    state.muted_ui = false;
-                    state.controller.set_mute(false);
-                    state.controller.set_volume(state.volume_ui);
-                }
-
-                ui.separator();
-                ui.label(RichText::new("Vel:").size(11.5).color(palette.text_muted));
-                for &r in &[0.75_f32, 1.0_f32, 1.25_f32, 1.5_f32, 2.0_f32] {
-                    let active = (state.rate_ui - r).abs() < 0.05;
-                    if ui
-                        .selectable_label(active, format!("{r}x"))
-                        .clicked()
-                    {
-                        state.rate_ui = r;
-                        state.controller.set_rate(r);
-                    }
-                }
-            });
-
-            if state.controller.is_video {
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(
-                        "Janela de vídeo aberta com aceleração por hardware • Na janela de vídeo: Espaço (Pausar) • F ou Duplo clique (Tela Cheia) • Esc (Fechar)",
-                    )
-                    .size(11.0)
-                    .color(palette.text_muted),
-                );
-            }
-        });
-
-    false
 }

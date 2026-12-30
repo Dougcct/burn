@@ -6,6 +6,7 @@ pub mod results_list;
 pub mod search_bar;
 pub mod settings_modal;
 pub mod theme;
+pub mod vlc_player;
 
 use crate::actions;
 use crate::cache;
@@ -28,6 +29,7 @@ use crate::ui::results_list::{show_results_list, ResultsListProps, RowAction};
 use crate::ui::search_bar::{show_search_bar, SearchBarProps};
 use crate::ui::settings_modal::{show_settings_modal, SettingsModalState};
 use crate::ui::theme::{apply_theme, Palette};
+use crate::ui::vlc_player::PlaylistEntry;
 use egui::{Frame, Margin, RichText, Stroke};
 use std::collections::HashMap;
 use std::fs;
@@ -777,10 +779,36 @@ impl eframe::App for BurnApp {
             self.start_reindex(true);
         }
 
-        // Visualizador Integrado Nativo (Burn Notepad, Galeria, Áudio e Vídeo)
+        // Visualizador Integrado Nativo (Burn Notepad, Galeria, Áudio e Vídeo estilo VLC)
         if self.quick_viewer.is_open() {
-            let has_siblings = self.viewer_sibling_positions(self.quick_viewer.kind()).len() > 1;
-            if let Some(qv_action) = self.quick_viewer.show(ctx, palette, has_siblings) {
+            let kind = self.quick_viewer.kind();
+            let siblings = self.viewer_sibling_positions(kind);
+            let has_siblings = siblings.len() > 1;
+            let cur_path = self.quick_viewer.current_path();
+            let playlist: Vec<PlaylistEntry> =
+                if matches!(kind, QuickViewKind::Audio | QuickViewKind::Video) {
+                    siblings
+                        .iter()
+                        .filter_map(|&(list_pos, entry_index)| {
+                            let e = self.entries.get(entry_index)?;
+                            Some(PlaylistEntry {
+                                list_pos,
+                                entry_index,
+                                name: e.name.clone(),
+                                ext_upper: e.ext_lower.to_ascii_uppercase(),
+                                size: e.size,
+                                is_current: e.full_path().eq_ignore_ascii_case(cur_path),
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+
+            if let Some(qv_action) = self
+                .quick_viewer
+                .show(ctx, palette, has_siblings, &playlist)
+            {
                 match qv_action {
                     QuickViewerAction::OpenExternal(p) => self.execute_shell_open(&p),
                     QuickViewerAction::RevealInExplorer(p) => self.execute_shell_reveal(&p),
@@ -789,6 +817,14 @@ impl eframe::App for BurnApp {
                     }
                     QuickViewerAction::NavigateSibling(delta) => {
                         self.navigate_viewer_sibling(ctx, delta)
+                    }
+                    QuickViewerAction::SelectTrack {
+                        list_pos,
+                        entry_index,
+                    } => {
+                        self.selected_pos = Some(list_pos);
+                        self.sync_preview(ctx);
+                        self.open_quick_viewer(ctx, entry_index);
                     }
                     QuickViewerAction::Toast(msg, is_err) => self.set_toast(msg, is_err),
                 }

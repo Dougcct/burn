@@ -4,6 +4,11 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.3.1] - 2026-12-30
+
+### Corrigido
+- **Janela unificada do Burn VLC Video Player (`src/media_player.rs`):** o vídeo acelerado por hardware agora renderiza em um viewport filho superior enquanto a **barra completa de controles estilo VLC** (seekbar laranja com *tooltip* de tempo, Play/Pause circular, `-10s`, Stop, `+10s`, Loop, Velocidade, `+1Q`, alto-falante mudo, **rampa triangular de volume VLC** e botão Tela Cheia) fica embutida diretamente na base da própria janela de vídeo com double-buffering GDI (zero *flicker*), sempre visível junto com o vídeo!
+
 ## [1.3.0] - 2026-12-30
 
 ### Adicionado

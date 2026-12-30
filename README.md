@@ -7,7 +7,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Linguagem-Rust%20100%25-FF6B35?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 100%" />
   <img src="https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20(.exe)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows .exe" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.2.0-2EA043?style=for-the-badge" alt="Versão 1.2.0" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.3.0-2EA043?style=for-the-badge" alt="Versão 1.3.0" />
   <img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-blue?style=for-the-badge" alt="Licença MIT" />
 </p>
 
@@ -132,8 +132,7 @@ Para eliminar a lentidão de abertura dos aplicativos padrão do Windows (Fotos,
 
 - **Burn Notepad** (`.txt`, `.md`, `.sql`, `.csv`, `.tsv`, `.log`, `.json`, `.xml`, `.ini`, código-fonte): leitura instantânea até 4 MB, busca interna no documento, números de linha, controle de fonte, **Tabela CSV** automática e modo **Edição** com salvamento (`Ctrl + S`).
 - **Burn Galeria** (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.ico`): zoom interativo (scroll ou botões), arrastar (pan), rotação `±90°` e navegação **`← Anterior` / `Próxima →`** entre todas as imagens da busca atual.
-- **Burn Audio Player** (`.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.wma`, `.ogg`): reprodução nativa com barra de tempo arrastável, equalizador animado, Volume, Mudo, Velocidade (`0.75x` a `2.0x`) e navegação de playlist.
-- **Burn Video Player** (`.mp4`, `.mov`, `.m4v`, `.wmv`, `.avi`, `.mkv`, `.webm`): reprodução acelerada por hardware via Windows Media Foundation com controles sincronizados no Burn e tela cheia (`F` ou duplo clique).
+- **Burn Audio & Video Player (Esquema Visual VLC)** (`.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.wma`, `.ogg`, `.mp4`, `.mov`, `.m4v`, `.wmv`, `.avi`, `.mkv`, `.webm`): interface inspirada no **VLC Media Player** com emblema vetorial do Cone VLC, analisador de espectro de 40 bandas, barra de tempo laranja com *tooltip* sob o cursor, alternância Tempo Total / Restante, botão circular Play/Pause, `-10s`/`+10s`, **Loop (`L`)**, velocidade (`[`/`]`/`=`), **rampa triangular clássica de volume do VLC**, gaveta expansível de **Playlist**, **`+1 Quadro` (`E`)** e **Tela Cheia (`F`)** com aceleração por hardware via Windows Media Foundation.
 
 > **Todas as funções do Windows continuam preservadas:** dentro de qualquer visualizador ou na lista principal, você continua podendo usar **`Abrir no Windows` (`Enter`)**, **`Explorer` (`Ctrl+Enter`)**, **`VS Code`** e **`Terminal`**.
 

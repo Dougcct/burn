@@ -4,8 +4,8 @@
 |---|---|
 | **Código do Documento** | `POP-TI-001` |
 | **Título** | Compilação, Implantação, Operação e Manutenção do Aplicativo Burn (`burn.exe`) |
-| **Versão do POP** | `1.2` |
-| **Versão do Software** | `Burn v1.2.0` |
+| **Versão do POP** | `1.3` |
+| **Versão do Software** | `Burn v1.3.0` |
 | **Data de Emissão** | `29/12/2026` |
 | **Periodicidade de Revisão** | Anual ou a cada nova versão `MINOR`/`MAJOR` |
 | **Responsável Técnico** | Equipe de Desenvolvimento / TI |
@@ -153,3 +153,4 @@ Quando houver necessidade de redefinir completamente o índice ou restaurar pref
 | `1.0` | `29/12/2026` | Equipe Burn | Emissão inicial do POP para a versão `v1.0.0` do aplicativo Burn. |
 | `1.1` | `29/12/2026` | Equipe Burn | Atualização para `v1.1.0`: modo Tabela, prévia de imagens, busca por conteúdo (Grep), filtro de data, favoritos, histórico, exportação CSV/TXT, ações extras e janela de Configurações. |
 | `1.2` | `30/12/2026` | Equipe Burn | Atualização para `v1.2.0`: Visualizador Integrado Nativo (Burn Notepad, Burn Galeria, Burn Audio Player e Burn Video Player via Windows Media Foundation) e ícone embutido automaticamente no build. |
+| `1.3` | `30/12/2026` | Equipe Burn | Atualização para `v1.3.0`: Player de áudio/vídeo redesenhado no esquema visual do VLC (rampa de volume triangular, seekbar com tooltip, controles vetoriais, Loop, Frame-Step, Playlist e atalhos VLC). |

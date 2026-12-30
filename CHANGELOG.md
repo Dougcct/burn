@@ -4,6 +4,17 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.3.0] - 2026-12-30
+
+### Adicionado
+- **Visual do Player redesenhado no esquema do VLC (`src/ui/vlc_player.rs`):**
+  - Paleta cinema escura com **Laranja VLC (`#FF8800`)**, emblema vetorial do **Cone VLC** e analisador de espectro de 40 bandas com picos luminosos (Áudio).
+  - **Barra de progresso laranja interativa** com *tooltip* flutuante do tempo sob o cursor e alternância entre **Tempo Total** e **Tempo Restante (`-MM:SS`)** ao clicar no marcador direito.
+  - **Controles 100% vetoriais** via `egui::Painter` (botão circular Play/Pause, `-10s`, `⏮`, `⏹`, `⏭`, `+10s`, `Loop`, controle de velocidade `[-] 1.00x [+]`, `Focar Vídeo`, `+1 Quadro (E)` e `Tela Cheia (F)`).
+  - **Rampa triangular clássica de volume do VLC** (verde → laranja → vermelho) com botão vetorial de mudo (`M`) e leitura em `%`.
+  - **Gaveta expansível de Playlist** listando todas as faixas/vídeos da busca atual para troca em 1 clique.
+  - **Atalhos completos no padrão VLC** tanto na interface do Burn quanto diretamente na janela de vídeo nativa (`Espaço`, `S`, `←`/`→`, `↑`/`↓`, `M`, `L`, `E`, `F`, `[`, `]`, `=`, `N`, `P`, `Esc`).
+
 ## [1.2.0] - 2026-12-30
 
 ### Adicionado

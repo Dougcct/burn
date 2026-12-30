@@ -4,6 +4,15 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.4.4] - 2026-12-30
+
+### Corrigido
+- **Avanço e retrocesso quadro a quadro `| ( - ) FPS ( + ) |` no Burn Player ([src/media_player.rs](src/media_player.rs)):**
+  - Implementado callback nativo `IMFPMediaPlayerCallback` (`MFP_EVENT_TYPE_PAUSE`, `MFP_EVENT_TYPE_FRAME_STEP`, `MFP_EVENT_TYPE_POSITION_SET`) com máquina de estados sincronizada, evitando que comandos assíncronos do Media Foundation se sobreponham ou sejam descartados.
+  - Corrigido o retrocesso quadro a quadro `(-)`: o passo anterior (`0,04 s`) era menor que 1 quadro em vídeos de 24 fps (`0,0417 s`), fazendo o `SetPosition` do Media Foundation arredondar de volta para o mesmo frame; agora o player calibra automaticamente a duração real do quadro, recua `(N + 0,5) × frame_dur` (agrupando cliques rápidos em um único seek preciso) e tenta novamente automaticamente em vídeos de FPS ainda menor.
+  - Corrigido o tratamento de `WM_LBUTTONDBLCLK` na barra de controles para que cliques rápidos consecutivos em `(-)` / `(+)` (e demais botões da barra) não sejam engolidos como duplo clique de tela cheia.
+  - Quando pausado, o relógio da barra exibe precisão de centésimos (`MM:SS.cc`) em destaque laranja para confirmar visualmente cada quadro avançado ou retrocedido.
+
 ## [1.4.3] - 2026-12-30
 
 ### Melhorado

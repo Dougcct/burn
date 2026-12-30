@@ -4,6 +4,12 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.1.2] - 2026-12-30
+
+### Corrigido
+- Recorte de rolagem (*clipping*) no **Modo Tabela Compacta**: intersectado o `clip_rect` das colunas `NOME` e `CAMINHO` com `ui.clip_rect()` da `ScrollArea`, impedindo que linhas parcialmente visíveis no topo ou na base sobreponham o cabeçalho da tabela ou a barra de status inferior.
+- Embutimento automático do ícone `assets/burn.ico` no executável `burn.exe` diretamente pelo `build.rs` em Rust puro (sem ferramentas externas), garantindo que toda nova compilação mantenha o ícone do Windows.
+
 ## [1.1.1] - 2026-12-29
 
 ### Corrigido

@@ -243,14 +243,15 @@ mod win_player {
     use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-        GetWindowLongPtrW, GetWindowPlacement, LoadCursorW, MoveWindow, PeekMessageW,
-        RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
-        ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_STYLE,
-        HWND_TOP, IDC_ARROW, MSG, PM_REMOVE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER,
-        SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WINDOW_EX_STYLE, WM_CLOSE,
-        WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_PAINT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-        WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+        GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, LoadCursorW,
+        MoveWindow, PeekMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW,
+        CS_VREDRAW, GWLP_USERDATA, GWL_STYLE, HWND_TOP, IDC_ARROW, MSG, PM_REMOVE,
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
+        SW_SHOW, WINDOWPLACEMENT, WINDOW_EX_STYLE, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SIZE, WNDCLASSW,
+        WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP,
+        WS_VISIBLE,
     };
 
     const PARENT_CLASS: &str = "BurnVlcHostWindowClass";
@@ -268,6 +269,7 @@ mod win_player {
     const VK_L_CODE: usize = 0x4C;
     const VK_M_CODE: usize = 0x4D;
     const VK_S_CODE: usize = 0x53;
+    const VK_F11_CODE: usize = 0x7A;
 
     // Cores RGB -> COLORREF (0x00BBGGRR)
     const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
@@ -338,7 +340,7 @@ mod win_player {
             let rate_dec_btn = rect(254, row_y + 2, 278, row_y + btn_h - 2);
             let rate_reset_btn = rect(280, row_y + 2, 330, row_y + btn_h - 2);
             let rate_inc_btn = rect(332, row_y + 2, 356, row_y + btn_h - 2);
-            let frame_btn = rect(366, row_y + 2, 412, row_y + btn_h - 2);
+            let frame_btn = rect(366, row_y + 2, 426, row_y + btn_h - 2);
 
             let fs_btn = rect(client_w - 48, row_y + 2, client_w - 14, row_y + btn_h - 2);
             let vol_wedge = rect(client_w - 188, row_y + 3, client_w - 96, row_y + btn_h - 3);
@@ -370,6 +372,8 @@ mod win_player {
         player: Option<IMFPMediaPlayer>,
         should_close: bool,
         is_fullscreen: bool,
+        fs_bar_visible: bool,
+        fs_last_hover: Option<Instant>,
         loop_enabled: bool,
         loop_rearm: bool,
         show_remaining_time: bool,
@@ -416,6 +420,8 @@ mod win_player {
             player: None,
             should_close: false,
             is_fullscreen: false,
+            fs_bar_visible: false,
+            fs_last_hover: None,
             loop_enabled: false,
             loop_rearm: true,
             show_remaining_time: false,
@@ -540,6 +546,7 @@ mod win_player {
                         parent_hwnd,
                         video_hwnd,
                         &mut win_state.is_fullscreen,
+                        &mut win_state.fs_bar_visible,
                         &mut saved_placement,
                     );
                     let _ = unsafe { player.UpdateVideo() };
@@ -634,6 +641,7 @@ mod win_player {
                                 parent_hwnd,
                                 video_hwnd,
                                 &mut win_state.is_fullscreen,
+                                &mut win_state.fs_bar_visible,
                                 &mut saved_placement,
                             );
                             let _ = unsafe { player.UpdateVideo() };
@@ -676,7 +684,12 @@ mod win_player {
                     }
                 }
 
-                if is_video && !win_state.is_fullscreen && !parent_hwnd.0.is_null() {
+                // Em Tela Cheia: mostra a barra VLC automaticamente ao levar o mouse para a borda inferior
+                if is_video && win_state.is_fullscreen && !parent_hwnd.0.is_null() {
+                    update_fullscreen_bar_visibility(parent_hwnd, video_hwnd, &player, &mut win_state);
+                }
+
+                if is_video && (!win_state.is_fullscreen || win_state.fs_bar_visible) && !parent_hwnd.0.is_null() {
                     invalidate_bar(parent_hwnd);
                 }
             }
@@ -920,6 +933,7 @@ mod win_player {
         parent_hwnd: HWND,
         video_hwnd: HWND,
         is_fullscreen: &mut bool,
+        fs_bar_visible: &mut bool,
         saved_placement: &mut WINDOWPLACEMENT,
     ) {
         unsafe {
@@ -937,6 +951,7 @@ mod win_player {
                     .as_bool()
                 {
                     *is_fullscreen = true;
+                    *fs_bar_visible = false;
                     SetWindowLongPtrW(
                         parent_hwnd,
                         GWL_STYLE,
@@ -955,9 +970,11 @@ mod win_player {
                         SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
                     );
                     let _ = MoveWindow(video_hwnd, 0, 0, w, h, true);
+                    let _ = SetFocus(parent_hwnd);
                 }
             } else {
                 *is_fullscreen = false;
+                *fs_bar_visible = false;
                 SetWindowLongPtrW(
                     parent_hwnd,
                     GWL_STYLE,
@@ -982,7 +999,55 @@ mod win_player {
                     let vh = (rc.bottom - BAR_HEIGHT).max(80);
                     let _ = MoveWindow(video_hwnd, 0, 0, rc.right, vh, true);
                 }
+                let _ = SetFocus(parent_hwnd);
                 invalidate_bar(parent_hwnd);
+            }
+        }
+    }
+
+    /// Exibe a barra de controles VLC automaticamente em Tela Cheia quando o mouse
+    /// se aproxima da borda inferior da tela, ocultando após 1,5s fora dela.
+    fn update_fullscreen_bar_visibility(
+        parent_hwnd: HWND,
+        video_hwnd: HWND,
+        player: &IMFPMediaPlayer,
+        state: &mut WindowState,
+    ) {
+        unsafe {
+            let mut cur = POINT::default();
+            let mut wr = RECT::default();
+            if GetCursorPos(&mut cur).is_err() || GetWindowRect(parent_hwnd, &mut wr).is_err() {
+                return;
+            }
+            let near_bottom = cur.x >= wr.left
+                && cur.x <= wr.right
+                && cur.y >= wr.bottom - (BAR_HEIGHT + 12)
+                && cur.y <= wr.bottom;
+
+            if near_bottom || state.drag_target != DragTarget::None {
+                state.fs_last_hover = Some(Instant::now());
+            }
+
+            let want_visible = near_bottom
+                || state.drag_target != DragTarget::None
+                || state
+                    .fs_last_hover
+                    .map(|t| t.elapsed() < Duration::from_millis(1500))
+                    .unwrap_or(false);
+
+            if want_visible != state.fs_bar_visible {
+                state.fs_bar_visible = want_visible;
+                let mut rc = RECT::default();
+                if GetClientRect(parent_hwnd, &mut rc).is_ok() {
+                    let vh = if want_visible {
+                        (rc.bottom - BAR_HEIGHT).max(80)
+                    } else {
+                        rc.bottom
+                    };
+                    let _ = MoveWindow(video_hwnd, 0, 0, rc.right, vh, true);
+                    let _ = player.UpdateVideo();
+                    invalidate_bar(parent_hwnd);
+                }
             }
         }
     }
@@ -1044,10 +1109,11 @@ mod win_player {
                 WM_SIZE => {
                     let mut rc = RECT::default();
                     if GetClientRect(hwnd, &mut rc).is_ok() {
-                        let vh = if state.is_fullscreen {
-                            rc.bottom
-                        } else {
+                        let show_bar = !state.is_fullscreen || state.fs_bar_visible;
+                        let vh = if show_bar {
                             (rc.bottom - BAR_HEIGHT).max(80)
+                        } else {
+                            rc.bottom
                         };
                         if !state.video_hwnd.0.is_null() {
                             let _ = MoveWindow(state.video_hwnd, 0, 0, rc.right, vh, true);
@@ -1055,7 +1121,9 @@ mod win_player {
                         if let Some(player) = &state.player {
                             let _ = player.UpdateVideo();
                         }
-                        invalidate_bar(hwnd);
+                        if show_bar {
+                            invalidate_bar(hwnd);
+                        }
                     }
                     return LRESULT(0);
                 }
@@ -1063,7 +1131,9 @@ mod win_player {
                     let mut ps = PAINTSTRUCT::default();
                     let hdc = BeginPaint(hwnd, &mut ps);
                     let mut rc = RECT::default();
-                    if GetClientRect(hwnd, &mut rc).is_ok() && !state.is_fullscreen {
+                    if GetClientRect(hwnd, &mut rc).is_ok()
+                        && (!state.is_fullscreen || state.fs_bar_visible)
+                    {
                         paint_vlc_control_bar(hdc, rc.right, rc.bottom, state);
                     }
                     let _ = EndPaint(hwnd, &ps);
@@ -1073,7 +1143,9 @@ mod win_player {
                     let _ = SetFocus(hwnd);
                     let pt = lparam_point(lparam);
                     let mut rc = RECT::default();
-                    if GetClientRect(hwnd, &mut rc).is_ok() && !state.is_fullscreen {
+                    if GetClientRect(hwnd, &mut rc).is_ok()
+                        && (!state.is_fullscreen || state.fs_bar_visible)
+                    {
                         let layout = BarLayout::compute(rc.right, rc.bottom);
                         handle_bar_mouse_down(hwnd, state, &layout, pt);
                         invalidate_bar(hwnd);
@@ -1084,7 +1156,9 @@ mod win_player {
                     let pt = lparam_point(lparam);
                     state.hover_pt = Some(pt);
                     let mut rc = RECT::default();
-                    if GetClientRect(hwnd, &mut rc).is_ok() && !state.is_fullscreen {
+                    if GetClientRect(hwnd, &mut rc).is_ok()
+                        && (!state.is_fullscreen || state.fs_bar_visible)
+                    {
                         let layout = BarLayout::compute(rc.right, rc.bottom);
                         match state.drag_target {
                             DragTarget::Seek => {
@@ -1136,10 +1210,17 @@ mod win_player {
 
     fn handle_keydown(state: &mut WindowState, vk: usize) {
         match vk {
-            VK_ESCAPE_CODE => state.should_close = true,
+            VK_ESCAPE_CODE => {
+                // Em Tela Cheia, Esc sai da tela cheia (padrão VLC); só fecha em modo janela.
+                if state.is_fullscreen {
+                    state.toggle_fs_requested = true;
+                } else {
+                    state.should_close = true;
+                }
+            }
             VK_SPACE_CODE => state.toggle_play_requested = true,
             VK_S_CODE => state.stop_requested = true,
-            VK_F_CODE => state.toggle_fs_requested = true,
+            VK_F_CODE | VK_F11_CODE => state.toggle_fs_requested = true,
             VK_E_CODE => state.frame_step_requested = true,
             VK_M_CODE => state.toggle_mute_requested = true,
             VK_L_CODE => state.loop_enabled = !state.loop_enabled,
@@ -1364,7 +1445,7 @@ mod win_player {
             hover_in(&layout.rate_reset_btn, hover),
         );
         draw_vlc_btn(mem_dc, shift_y(layout.rate_inc_btn, y_off), "+", false, hover_in(&layout.rate_inc_btn, hover));
-        draw_vlc_btn(mem_dc, shift_y(layout.frame_btn, y_off), "+1Q", false, hover_in(&layout.frame_btn, hover));
+        draw_vlc_btn(mem_dc, shift_y(layout.frame_btn, y_off), "Frame+", false, hover_in(&layout.frame_btn, hover));
 
         // Mute (alto-falante vetorial)
         let mute_loc = shift_y(layout.mute_btn, y_off);

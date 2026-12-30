@@ -2,10 +2,13 @@
 //!
 //! Executa em uma thread STA dedicada com loop de mensagens Win32 leve, oferecendo:
 //! - **Áudio integrado (MP3, WAV, FLAC, M4A, AAC, WMA, OGG):** reprodução direta
-//!   controlada pela interface do Burn (Play/Pause, barra de tempo, volume, mudo e velocidade).
-//! - **Vídeo acelerado por hardware (MP4, MOV, M4V, WMV, AVI, MKV, WEBM):** janela
-//!   nativa instantânea (~40 ms) sincronizada com os controles do Burn, com suporte a
-//!   tela cheia (`F` ou duplo clique), `Espaço` para pausar e `Esc` para fechar.
+//!   controlada pelo deck VLC na interface do Burn.
+//! - **Vídeo unificado estilo VLC (MP4, MOV, M4V, WMV, AVI, MKV, WEBM):** janela
+//!   nativa instantânea (~40 ms) com o vídeo acelerado por hardware na área superior
+//!   e a **barra de controles completa no esquema VLC embutida diretamente na base
+//!   da própria janela do vídeo** (seekbar laranja com tooltip, Play/Pause circular,
+//!   `-10s`/`+10s`, Stop, Loop, Velocidade, `+1Q`, rampa triangular de volume VLC e
+//!   Tela Cheia).
 
 use std::path::Path;
 use std::sync::{mpsc, Arc, Mutex};
@@ -13,7 +16,6 @@ use std::sync::{mpsc, Arc, Mutex};
 /// Estado atual da reprodução consultado pela interface `egui` a 60 FPS.
 #[derive(Debug, Clone)]
 pub struct MediaSnapshot {
-    /// Estado textual/lógico da reprodução.
     pub playing: bool,
     pub paused: bool,
     pub stopped: bool,
@@ -217,15 +219,19 @@ pub fn format_duration(secs: f64) -> String {
 
 #[cfg(target_os = "windows")]
 mod win_player {
-    use super::{MediaCmd, MediaSnapshot};
+    use super::{format_duration, MediaCmd, MediaSnapshot};
     use std::path::PathBuf;
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
     use windows::core::{PCWSTR, PROPVARIANT};
-    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
+    use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows::Win32::Graphics::Gdi::{
-        BeginPaint, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetMonitorInfoW,
-        MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT,
+        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
+        CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect,
+        GetMonitorInfoW, InvalidateRect, LineTo, MonitorFromWindow, MoveToEx, Polygon, RoundRect,
+        SelectObject, SetBkMode, SetTextColor, DT_CENTER, DT_LEFT, DT_RIGHT, DT_SINGLELINE,
+        DT_VCENTER, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, PS_SOLID, SRCCOPY,
+        TRANSPARENT,
     };
     use windows::Win32::Media::MediaFoundation::{
         IMFPMediaPlayer, MFPCreateMediaPlayer, MFP_MEDIAPLAYER_STATE_PAUSED,
@@ -234,17 +240,23 @@ mod win_player {
     };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongPtrW,
-        GetWindowPlacement, PeekMessageW, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
-        SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW,
-        CS_VREDRAW, GWLP_USERDATA, GWL_STYLE, HWND_TOP, MSG, PM_REMOVE, SWP_FRAMECHANGED,
-        SWP_NOOWNERZORDER, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WM_CLOSE, WM_DESTROY, WM_KEYDOWN,
-        WM_LBUTTONDBLCLK, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
-        WS_POPUP, WS_VISIBLE,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+        GetWindowLongPtrW, GetWindowPlacement, LoadCursorW, MoveWindow, PeekMessageW,
+        RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos,
+        ShowWindow, TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, GWL_STYLE,
+        HWND_TOP, IDC_ARROW, MSG, PM_REMOVE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, SW_SHOW, WINDOWPLACEMENT, WINDOW_EX_STYLE, WM_CLOSE,
+        WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEMOVE, WM_PAINT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+        WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
     };
 
-    const CLASS_NAME: &str = "BurnVideoPlayerWindowClass";
+    const PARENT_CLASS: &str = "BurnVlcHostWindowClass";
+    const VIDEO_CHILD_CLASS: &str = "BurnVlcVideoChildClass";
+    const BAR_HEIGHT: i32 = 86;
+
     const VK_ESCAPE_CODE: usize = 0x1B;
     const VK_SPACE_CODE: usize = 0x20;
     const VK_LEFT_CODE: usize = 0x25;
@@ -253,17 +265,138 @@ mod win_player {
     const VK_DOWN_CODE: usize = 0x28;
     const VK_E_CODE: usize = 0x45;
     const VK_F_CODE: usize = 0x46;
+    const VK_L_CODE: usize = 0x4C;
     const VK_M_CODE: usize = 0x4D;
+    const VK_S_CODE: usize = 0x53;
+
+    // Cores RGB -> COLORREF (0x00BBGGRR)
+    const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+        COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
+    }
+
+    const COL_DECK_BG: COLORREF = rgb(28, 28, 32);
+    const COL_BORDER: COLORREF = rgb(60, 60, 68);
+    const COL_ORANGE: COLORREF = rgb(255, 136, 0);
+    const COL_ORANGE_HOVER: COLORREF = rgb(255, 162, 48);
+    const COL_BTN: COLORREF = rgb(46, 46, 52);
+    const COL_BTN_HOVER: COLORREF = rgb(68, 68, 78);
+    const COL_TRACK_BG: COLORREF = rgb(64, 64, 74);
+    const COL_TEXT: COLORREF = rgb(242, 242, 246);
+    const COL_MUTED: COLORREF = rgb(162, 162, 174);
+    const COL_WHITE: COLORREF = rgb(255, 255, 255);
+    const COL_GREEN: COLORREF = rgb(76, 196, 108);
+    const COL_RED: COLORREF = rgb(239, 68, 68);
+    const COL_TIP_BG: COLORREF = rgb(16, 16, 20);
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DragTarget {
+        None,
+        Seek,
+        Volume,
+    }
+
+    /// Retângulos clicáveis da barra VLC embutida na janela de vídeo (coordenadas relativas à janela pai).
+    struct BarLayout {
+        bar: RECT,
+        seek: RECT,
+        right_time: RECT,
+        play_btn: RECT,
+        back10_btn: RECT,
+        stop_btn: RECT,
+        fwd10_btn: RECT,
+        loop_btn: RECT,
+        rate_dec_btn: RECT,
+        rate_reset_btn: RECT,
+        rate_inc_btn: RECT,
+        frame_btn: RECT,
+        mute_btn: RECT,
+        vol_wedge: RECT,
+        fs_btn: RECT,
+    }
+
+    impl BarLayout {
+        fn compute(client_w: i32, client_h: i32) -> Self {
+            let bar_top = (client_h - BAR_HEIGHT).max(0);
+            let bar = rect(0, bar_top, client_w, client_h);
+
+            // Linha 1: Tempo esq | Seekbar laranja | Tempo dir
+            let seek_y0 = bar_top + 10;
+            let seek_y1 = bar_top + 32;
+            let seek = rect(64, seek_y0, (client_w - 72).max(160), seek_y1);
+            let right_time = rect((client_w - 66).max(164), seek_y0, client_w - 8, seek_y1);
+
+            // Linha 2: Botões de transporte à esquerda, Volume + Tela Cheia à direita
+            let row_y = bar_top + 42;
+            let btn_h = 34;
+
+            let play_btn = rect(14, row_y - 2, 52, row_y + 36);
+            let back10_btn = rect(60, row_y + 2, 100, row_y + btn_h - 2);
+            let stop_btn = rect(106, row_y + 2, 138, row_y + btn_h - 2);
+            let fwd10_btn = rect(144, row_y + 2, 184, row_y + btn_h - 2);
+
+            let loop_btn = rect(196, row_y + 2, 244, row_y + btn_h - 2);
+            let rate_dec_btn = rect(254, row_y + 2, 278, row_y + btn_h - 2);
+            let rate_reset_btn = rect(280, row_y + 2, 330, row_y + btn_h - 2);
+            let rate_inc_btn = rect(332, row_y + 2, 356, row_y + btn_h - 2);
+            let frame_btn = rect(366, row_y + 2, 412, row_y + btn_h - 2);
+
+            let fs_btn = rect(client_w - 48, row_y + 2, client_w - 14, row_y + btn_h - 2);
+            let vol_wedge = rect(client_w - 188, row_y + 3, client_w - 96, row_y + btn_h - 3);
+            let mute_btn = rect(client_w - 224, row_y + 2, client_w - 194, row_y + btn_h - 2);
+
+            Self {
+                bar,
+                seek,
+                right_time,
+                play_btn,
+                back10_btn,
+                stop_btn,
+                fwd10_btn,
+                loop_btn,
+                rate_dec_btn,
+                rate_reset_btn,
+                rate_inc_btn,
+                frame_btn,
+                mute_btn,
+                vol_wedge,
+                fs_btn,
+            }
+        }
+    }
 
     struct WindowState {
+        parent_hwnd: HWND,
+        video_hwnd: HWND,
         player: Option<IMFPMediaPlayer>,
         should_close: bool,
+        is_fullscreen: bool,
+        loop_enabled: bool,
+        loop_rearm: bool,
+        show_remaining_time: bool,
+
+        // Estado espelhado para pintura imediata da barra VLC
+        playing: bool,
+        position_secs: f64,
+        duration_secs: f64,
+        volume: f32,
+        muted: bool,
+        rate: f32,
+
+        // Interação do mouse
+        hover_pt: Option<POINT>,
+        drag_target: DragTarget,
+
+        // Flags de ações enfileiradas pela WndProc para o loop principal
         toggle_play_requested: bool,
+        stop_requested: bool,
         toggle_fs_requested: bool,
         frame_step_requested: bool,
         toggle_mute_requested: bool,
+        seek_abs_secs: Option<f64>,
         seek_delta_secs: f64,
+        volume_set: Option<f32>,
         volume_delta: f32,
+        rate_set: Option<f32>,
     }
 
     pub fn run_player_thread(
@@ -278,19 +411,37 @@ mod win_player {
         }
 
         let mut win_state = Box::new(WindowState {
+            parent_hwnd: HWND::default(),
+            video_hwnd: HWND::default(),
             player: None,
             should_close: false,
+            is_fullscreen: false,
+            loop_enabled: false,
+            loop_rearm: true,
+            show_remaining_time: false,
+            playing: true,
+            position_secs: 0.0,
+            duration_secs: 0.0,
+            volume: 0.85,
+            muted: false,
+            rate: 1.0,
+            hover_pt: None,
+            drag_target: DragTarget::None,
             toggle_play_requested: false,
+            stop_requested: false,
             toggle_fs_requested: false,
             frame_step_requested: false,
             toggle_mute_requested: false,
+            seek_abs_secs: None,
             seek_delta_secs: 0.0,
+            volume_set: None,
             volume_delta: 0.0,
+            rate_set: None,
         });
 
-        let hwnd = if is_video {
-            match create_video_window(&title, &mut win_state) {
-                Ok(h) => h,
+        let (parent_hwnd, video_hwnd) = if is_video {
+            match create_unified_vlc_window(&title, &mut win_state) {
+                Ok(pair) => pair,
                 Err(err) => {
                     set_error(&snapshot, err);
                     unsafe { CoUninitialize() };
@@ -298,19 +449,23 @@ mod win_player {
                 }
             }
         } else {
-            HWND::default()
+            (HWND::default(), HWND::default())
         };
+
+        win_state.parent_hwnd = parent_hwnd;
+        win_state.video_hwnd = video_hwnd;
 
         let wide_url = to_wide_null(&path.to_string_lossy());
         let mut player_opt: Option<IMFPMediaPlayer> = None;
 
+        // Passa o `video_hwnd` filho para que o vídeo ocupe a área superior e a barra VLC fique livre embaixo!
         let create_res = unsafe {
             MFPCreateMediaPlayer(
                 PCWSTR(wide_url.as_ptr()),
                 true,
                 MFP_OPTION_NONE,
                 None,
-                hwnd,
+                video_hwnd,
                 Some(&mut player_opt),
             )
         };
@@ -324,9 +479,9 @@ mod win_player {
                         "Formato/codec não suportado pelo Windows Media Foundation ({e}). Use 'Abrir no Windows'."
                     ),
                 );
-                if is_video && !hwnd.0.is_null() {
+                if is_video && !parent_hwnd.0.is_null() {
                     unsafe {
-                        let _ = DestroyWindow(hwnd);
+                        let _ = DestroyWindow(parent_hwnd);
                     }
                 }
                 unsafe { CoUninitialize() };
@@ -337,9 +492,9 @@ mod win_player {
                     &snapshot,
                     "Não foi possível inicializar o reprodutor nativo.".into(),
                 );
-                if is_video && !hwnd.0.is_null() {
+                if is_video && !parent_hwnd.0.is_null() {
                     unsafe {
-                        let _ = DestroyWindow(hwnd);
+                        let _ = DestroyWindow(parent_hwnd);
                     }
                 }
                 unsafe { CoUninitialize() };
@@ -350,7 +505,6 @@ mod win_player {
         let _ = unsafe { player.SetVolume(0.85) };
         win_state.player = Some(player.clone());
 
-        let mut is_fullscreen = false;
         let mut saved_placement = WINDOWPLACEMENT {
             length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
             ..Default::default()
@@ -358,7 +512,6 @@ mod win_player {
         let mut last_poll = Instant::now() - Duration::from_secs(1);
 
         loop {
-            // Processa mensagens Win32 sem bloquear
             unsafe {
                 let mut msg = MSG::default();
                 while PeekMessageW(&mut msg, HWND::default(), 0, 0, PM_REMOVE).as_bool() {
@@ -371,46 +524,73 @@ mod win_player {
                 break;
             }
 
+            // Ações vindas da barra VLC embutida / teclado na janela de vídeo
             if win_state.toggle_play_requested {
                 win_state.toggle_play_requested = false;
                 toggle_play_pause(&player);
             }
-
+            if win_state.stop_requested {
+                win_state.stop_requested = false;
+                let _ = unsafe { player.Stop() };
+            }
             if win_state.toggle_fs_requested {
                 win_state.toggle_fs_requested = false;
-                if is_video && !hwnd.0.is_null() {
-                    toggle_window_fullscreen(hwnd, &mut is_fullscreen, &mut saved_placement);
+                if is_video && !parent_hwnd.0.is_null() {
+                    toggle_window_fullscreen(
+                        parent_hwnd,
+                        video_hwnd,
+                        &mut win_state.is_fullscreen,
+                        &mut saved_placement,
+                    );
                     let _ = unsafe { player.UpdateVideo() };
                 }
             }
-
             if win_state.frame_step_requested {
                 win_state.frame_step_requested = false;
                 let _ = unsafe { player.FrameStep() };
             }
-
             if win_state.toggle_mute_requested {
                 win_state.toggle_mute_requested = false;
                 if let Ok(cur) = unsafe { player.GetMute() } {
-                    let _ = unsafe { player.SetMute(!cur.as_bool()) };
+                    let next = !cur.as_bool();
+                    let _ = unsafe { player.SetMute(next) };
+                    win_state.muted = next;
                 }
             }
-
+            if let Some(abs) = win_state.seek_abs_secs.take() {
+                let pv = PROPVARIANT::from((abs.max(0.0) * 10_000_000.0) as i64);
+                let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                win_state.position_secs = abs;
+            }
             if win_state.seek_delta_secs.abs() > 0.01 {
                 let delta = win_state.seek_delta_secs;
                 win_state.seek_delta_secs = 0.0;
                 seek_relative(&player, delta);
             }
-
+            if let Some(vol) = win_state.volume_set.take() {
+                let clamped = vol.clamp(0.0, 1.0);
+                let muted = clamped <= 0.005;
+                let _ = unsafe { player.SetMute(muted) };
+                let _ = unsafe { player.SetVolume(clamped) };
+                win_state.volume = clamped;
+                win_state.muted = muted;
+            }
             if win_state.volume_delta.abs() > 0.001 {
                 let delta = win_state.volume_delta;
                 win_state.volume_delta = 0.0;
-                if let Ok(cur) = unsafe { player.GetVolume() } {
-                    let _ = unsafe { player.SetVolume((cur + delta).clamp(0.0, 1.0)) };
-                }
+                let next = (win_state.volume + delta).clamp(0.0, 1.0);
+                let _ = unsafe { player.SetMute(false) };
+                let _ = unsafe { player.SetVolume(next) };
+                win_state.volume = next;
+                win_state.muted = false;
+            }
+            if let Some(r) = win_state.rate_set.take() {
+                let clamped = r.clamp(0.5, 2.0);
+                let _ = unsafe { player.SetRate(clamped) };
+                win_state.rate = clamped;
             }
 
-            // Processa comandos vindos da interface egui
+            // Comandos vindos da janela principal do Burn (egui)
             let mut close_now = false;
             while let Ok(cmd) = rx.try_recv() {
                 match cmd {
@@ -430,8 +610,7 @@ mod win_player {
                         let _ = unsafe { player.FrameStep() };
                     }
                     MediaCmd::SeekSecs(secs) => {
-                        let hns = (secs * 10_000_000.0) as i64;
-                        let pv = PROPVARIANT::from(hns);
+                        let pv = PROPVARIANT::from((secs * 10_000_000.0) as i64);
                         let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
                     }
                     MediaCmd::SeekDelta(delta) => {
@@ -439,28 +618,32 @@ mod win_player {
                     }
                     MediaCmd::SetVolume(vol) => {
                         let _ = unsafe { player.SetVolume(vol) };
+                        win_state.volume = vol;
                     }
                     MediaCmd::SetMute(m) => {
                         let _ = unsafe { player.SetMute(m) };
+                        win_state.muted = m;
                     }
                     MediaCmd::SetRate(rate) => {
                         let _ = unsafe { player.SetRate(rate) };
+                        win_state.rate = rate;
                     }
                     MediaCmd::ToggleFullscreen => {
-                        if is_video && !hwnd.0.is_null() {
+                        if is_video && !parent_hwnd.0.is_null() {
                             toggle_window_fullscreen(
-                                hwnd,
-                                &mut is_fullscreen,
+                                parent_hwnd,
+                                video_hwnd,
+                                &mut win_state.is_fullscreen,
                                 &mut saved_placement,
                             );
                             let _ = unsafe { player.UpdateVideo() };
                         }
                     }
                     MediaCmd::BringToFront => {
-                        if is_video && !hwnd.0.is_null() {
+                        if is_video && !parent_hwnd.0.is_null() {
                             unsafe {
-                                let _ = ShowWindow(hwnd, SW_RESTORE);
-                                let _ = SetForegroundWindow(hwnd);
+                                let _ = ShowWindow(parent_hwnd, SW_RESTORE);
+                                let _ = SetForegroundWindow(parent_hwnd);
                             }
                         }
                     }
@@ -475,10 +658,27 @@ mod win_player {
                 break;
             }
 
-            // Atualiza snapshot de telemetria a cada ~60ms
+            // Telemetria + Loop + Redesenho suave da barra VLC embutida (a cada 60ms)
             if last_poll.elapsed() >= Duration::from_millis(60) {
                 last_poll = Instant::now();
-                update_snapshot(&player, is_video, &snapshot);
+                update_snapshot(&player, is_video, &mut win_state, &snapshot);
+
+                if win_state.loop_enabled && win_state.duration_secs > 1.0 {
+                    if win_state.position_secs >= win_state.duration_secs - 0.35
+                        && win_state.loop_rearm
+                    {
+                        win_state.loop_rearm = false;
+                        let pv = PROPVARIANT::from(0i64);
+                        let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                        let _ = unsafe { player.Play() };
+                    } else if win_state.position_secs < win_state.duration_secs * 0.5 {
+                        win_state.loop_rearm = true;
+                    }
+                }
+
+                if is_video && !win_state.is_fullscreen && !parent_hwnd.0.is_null() {
+                    invalidate_bar(parent_hwnd);
+                }
             }
 
             std::thread::sleep(Duration::from_millis(16));
@@ -488,9 +688,12 @@ mod win_player {
         unsafe {
             let _ = player.Stop();
             let _ = player.Shutdown();
-            if is_video && !hwnd.0.is_null() {
-                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-                let _ = DestroyWindow(hwnd);
+            if is_video && !parent_hwnd.0.is_null() {
+                SetWindowLongPtrW(parent_hwnd, GWLP_USERDATA, 0);
+                if !video_hwnd.0.is_null() {
+                    SetWindowLongPtrW(video_hwnd, GWLP_USERDATA, 0);
+                }
+                let _ = DestroyWindow(parent_hwnd);
             }
             CoUninitialize();
         }
@@ -499,6 +702,16 @@ mod win_player {
             s.playing = false;
             s.paused = false;
             s.closed = true;
+        }
+    }
+
+    fn invalidate_bar(hwnd: HWND) {
+        unsafe {
+            let mut rc = RECT::default();
+            if GetClientRect(hwnd, &mut rc).is_ok() {
+                let bar_rc = rect(0, (rc.bottom - BAR_HEIGHT).max(0), rc.right, rc.bottom);
+                let _ = InvalidateRect(hwnd, Some(&bar_rc), false);
+            }
         }
     }
 
@@ -531,6 +744,7 @@ mod win_player {
     fn update_snapshot(
         player: &IMFPMediaPlayer,
         is_video: bool,
+        win_state: &mut WindowState,
         snapshot: &Arc<Mutex<MediaSnapshot>>,
     ) {
         let state = unsafe { player.GetState() }.ok();
@@ -559,6 +773,31 @@ mod win_player {
         } else {
             None
         };
+
+        if let Some(st) = state {
+            win_state.playing = st == MFP_MEDIAPLAYER_STATE_PLAYING;
+        }
+        if let Some(p) = pos_secs {
+            if win_state.drag_target != DragTarget::Seek {
+                win_state.position_secs = p;
+            }
+        }
+        if let Some(d) = dur_secs {
+            if d > 0.0 {
+                win_state.duration_secs = d;
+            }
+        }
+        if let Some(v) = volume {
+            if win_state.drag_target != DragTarget::Volume {
+                win_state.volume = v;
+            }
+        }
+        if let Some(m) = muted {
+            win_state.muted = m;
+        }
+        if let Some(r) = rate {
+            win_state.rate = r;
+        }
 
         if let Ok(mut s) = snapshot.lock() {
             if let Some(st) = state {
@@ -596,89 +835,137 @@ mod win_player {
         }
     }
 
-    fn create_video_window(title: &str, state: &mut WindowState) -> Result<HWND, String> {
-        let class_wide = to_wide_null(CLASS_NAME);
-        let title_wide = to_wide_null(&format!("Burn Video Player — {title}"));
+    fn create_unified_vlc_window(
+        title: &str,
+        state: &mut WindowState,
+    ) -> Result<(HWND, HWND), String> {
+        let parent_class = to_wide_null(PARENT_CLASS);
+        let child_class = to_wide_null(VIDEO_CHILD_CLASS);
+        let title_wide = to_wide_null(&format!("Burn VLC Player — {title}"));
 
         unsafe {
             let hinstance = GetModuleHandleW(PCWSTR::null())
                 .map_err(|e| format!("Falha ao obter instância Win32: {e}"))?;
+            let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
 
-            let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0x0010_131A));
-            let wc = WNDCLASSW {
+            let parent_wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
-                lpfnWndProc: Some(video_wnd_proc),
+                lpfnWndProc: Some(parent_wnd_proc),
                 hInstance: hinstance.into(),
-                hbrBackground: brush,
-                lpszClassName: PCWSTR(class_wide.as_ptr()),
+                hCursor: cursor,
+                hbrBackground: CreateSolidBrush(COL_DECK_BG),
+                lpszClassName: PCWSTR(parent_class.as_ptr()),
                 ..Default::default()
             };
-            let _ = RegisterClassW(&wc);
+            let _ = RegisterClassW(&parent_wc);
 
-            let hwnd = CreateWindowExW(
+            let child_wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+                lpfnWndProc: Some(video_child_proc),
+                hInstance: hinstance.into(),
+                hCursor: cursor,
+                hbrBackground: CreateSolidBrush(rgb(10, 10, 12)),
+                lpszClassName: PCWSTR(child_class.as_ptr()),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&child_wc);
+
+            let parent_hwnd = CreateWindowExW(
                 WS_EX_APPWINDOW,
-                PCWSTR(class_wide.as_ptr()),
+                PCWSTR(parent_class.as_ptr()),
                 PCWSTR(title_wide.as_ptr()),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                140,
-                90,
-                960,
-                560,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VISIBLE,
+                120,
+                70,
+                980,
+                630,
                 HWND::default(),
                 None,
                 hinstance,
                 None,
             )
-            .map_err(|e| format!("Falha ao criar janela de vídeo: {e}"))?;
+            .map_err(|e| format!("Falha ao criar janela do player: {e}"))?;
 
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, (state as *mut WindowState) as isize);
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            Ok(hwnd)
+            let mut rc = RECT::default();
+            let _ = GetClientRect(parent_hwnd, &mut rc);
+            let video_h = (rc.bottom - BAR_HEIGHT).max(100);
+
+            let video_hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PCWSTR(child_class.as_ptr()),
+                PCWSTR::null(),
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
+                0,
+                0,
+                rc.right.max(200),
+                video_h,
+                parent_hwnd,
+                None,
+                hinstance,
+                None,
+            )
+            .map_err(|e| format!("Falha ao criar viewport de vídeo: {e}"))?;
+
+            let ptr = (state as *mut WindowState) as isize;
+            SetWindowLongPtrW(parent_hwnd, GWLP_USERDATA, ptr);
+            SetWindowLongPtrW(video_hwnd, GWLP_USERDATA, ptr);
+
+            let _ = ShowWindow(parent_hwnd, SW_SHOW);
+            let _ = SetForegroundWindow(parent_hwnd);
+            Ok((parent_hwnd, video_hwnd))
         }
     }
 
     fn toggle_window_fullscreen(
-        hwnd: HWND,
+        parent_hwnd: HWND,
+        video_hwnd: HWND,
         is_fullscreen: &mut bool,
         saved_placement: &mut WINDOWPLACEMENT,
     ) {
         unsafe {
-            let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+            let style = GetWindowLongPtrW(parent_hwnd, GWL_STYLE) as u32;
             if !*is_fullscreen {
                 let mut mi = MONITORINFO {
                     cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                     ..Default::default()
                 };
-                if GetWindowPlacement(hwnd, saved_placement).is_ok()
-                    && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi)
-                        .as_bool()
+                if GetWindowPlacement(parent_hwnd, saved_placement).is_ok()
+                    && GetMonitorInfoW(
+                        MonitorFromWindow(parent_hwnd, MONITOR_DEFAULTTONEAREST),
+                        &mut mi,
+                    )
+                    .as_bool()
                 {
+                    *is_fullscreen = true;
                     SetWindowLongPtrW(
-                        hwnd,
+                        parent_hwnd,
                         GWL_STYLE,
                         ((style & !WS_OVERLAPPEDWINDOW.0) | WS_POPUP.0) as isize,
                     );
                     let r = mi.rcMonitor;
+                    let w = r.right - r.left;
+                    let h = r.bottom - r.top;
                     let _ = SetWindowPos(
-                        hwnd,
+                        parent_hwnd,
                         HWND_TOP,
                         r.left,
                         r.top,
-                        r.right - r.left,
-                        r.bottom - r.top,
+                        w,
+                        h,
                         SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
                     );
-                    *is_fullscreen = true;
+                    let _ = MoveWindow(video_hwnd, 0, 0, w, h, true);
                 }
             } else {
+                *is_fullscreen = false;
                 SetWindowLongPtrW(
-                    hwnd,
+                    parent_hwnd,
                     GWL_STYLE,
                     ((style & !WS_POPUP.0) | WS_OVERLAPPEDWINDOW.0) as isize,
                 );
-                let _ = SetWindowPlacement(hwnd, saved_placement);
+                let _ = SetWindowPlacement(parent_hwnd, saved_placement);
                 let _ = SetWindowPos(
-                    hwnd,
+                    parent_hwnd,
                     HWND::default(),
                     0,
                     0,
@@ -686,16 +973,22 @@ mod win_player {
                     0,
                     SWP_NOOWNERZORDER
                         | SWP_FRAMECHANGED
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOMOVE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOSIZE
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+                        | SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER,
                 );
-                *is_fullscreen = false;
+                let mut rc = RECT::default();
+                if GetClientRect(parent_hwnd, &mut rc).is_ok() {
+                    let vh = (rc.bottom - BAR_HEIGHT).max(80);
+                    let _ = MoveWindow(video_hwnd, 0, 0, rc.right, vh, true);
+                }
+                invalidate_bar(parent_hwnd);
             }
         }
     }
 
-    unsafe extern "system" fn video_wnd_proc(
+    /// WndProc do viewport filho de vídeo (encaminha atalhos e duplo clique para a janela pai).
+    unsafe extern "system" fn video_child_proc(
         hwnd: HWND,
         msg: u32,
         wparam: WPARAM,
@@ -705,24 +998,21 @@ mod win_player {
         if !ptr.is_null() {
             let state = &mut *ptr;
             match msg {
-                WM_SIZE => {
-                    if let Some(player) = &state.player {
-                        let _ = player.UpdateVideo();
-                    }
-                    return LRESULT(0);
-                }
                 WM_PAINT => {
                     let mut ps = PAINTSTRUCT::default();
                     let hdc = BeginPaint(hwnd, &mut ps);
                     if let Some(player) = &state.player {
                         let _ = player.UpdateVideo();
                     } else {
-                        let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(0));
-                        let rect: RECT = ps.rcPaint;
-                        let _ = FillRect(hdc, &rect, brush);
+                        let brush = CreateSolidBrush(rgb(10, 10, 12));
+                        let _ = FillRect(hdc, &ps.rcPaint, brush);
                         let _ = DeleteObject(brush);
                     }
                     let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
+                WM_LBUTTONDOWN => {
+                    let _ = SetFocus(state.parent_hwnd);
                     return LRESULT(0);
                 }
                 WM_LBUTTONDBLCLK => {
@@ -730,45 +1020,109 @@ mod win_player {
                     return LRESULT(0);
                 }
                 WM_KEYDOWN => {
-                    match wparam.0 {
-                        VK_ESCAPE_CODE => {
-                            state.should_close = true;
-                            return LRESULT(0);
+                    handle_keydown(state, wparam.0);
+                    return LRESULT(0);
+                }
+                _ => {}
+            }
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    /// WndProc da janela principal unificada (gerencia redimensionamento, barra VLC GDI e mouse).
+    unsafe extern "system" fn parent_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut WindowState;
+        if !ptr.is_null() {
+            let state = &mut *ptr;
+            match msg {
+                WM_ERASEBKGND => return LRESULT(1),
+                WM_SIZE => {
+                    let mut rc = RECT::default();
+                    if GetClientRect(hwnd, &mut rc).is_ok() {
+                        let vh = if state.is_fullscreen {
+                            rc.bottom
+                        } else {
+                            (rc.bottom - BAR_HEIGHT).max(80)
+                        };
+                        if !state.video_hwnd.0.is_null() {
+                            let _ = MoveWindow(state.video_hwnd, 0, 0, rc.right, vh, true);
                         }
-                        VK_SPACE_CODE => {
-                            state.toggle_play_requested = true;
-                            return LRESULT(0);
+                        if let Some(player) = &state.player {
+                            let _ = player.UpdateVideo();
                         }
-                        VK_F_CODE => {
-                            state.toggle_fs_requested = true;
-                            return LRESULT(0);
-                        }
-                        VK_E_CODE => {
-                            state.frame_step_requested = true;
-                            return LRESULT(0);
-                        }
-                        VK_M_CODE => {
-                            state.toggle_mute_requested = true;
-                            return LRESULT(0);
-                        }
-                        VK_LEFT_CODE => {
-                            state.seek_delta_secs -= 10.0;
-                            return LRESULT(0);
-                        }
-                        VK_RIGHT_CODE => {
-                            state.seek_delta_secs += 10.0;
-                            return LRESULT(0);
-                        }
-                        VK_UP_CODE => {
-                            state.volume_delta += 0.05;
-                            return LRESULT(0);
-                        }
-                        VK_DOWN_CODE => {
-                            state.volume_delta -= 0.05;
-                            return LRESULT(0);
-                        }
-                        _ => {}
+                        invalidate_bar(hwnd);
                     }
+                    return LRESULT(0);
+                }
+                WM_PAINT => {
+                    let mut ps = PAINTSTRUCT::default();
+                    let hdc = BeginPaint(hwnd, &mut ps);
+                    let mut rc = RECT::default();
+                    if GetClientRect(hwnd, &mut rc).is_ok() && !state.is_fullscreen {
+                        paint_vlc_control_bar(hdc, rc.right, rc.bottom, state);
+                    }
+                    let _ = EndPaint(hwnd, &ps);
+                    return LRESULT(0);
+                }
+                WM_LBUTTONDOWN => {
+                    let _ = SetFocus(hwnd);
+                    let pt = lparam_point(lparam);
+                    let mut rc = RECT::default();
+                    if GetClientRect(hwnd, &mut rc).is_ok() && !state.is_fullscreen {
+                        let layout = BarLayout::compute(rc.right, rc.bottom);
+                        handle_bar_mouse_down(hwnd, state, &layout, pt);
+                        invalidate_bar(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                WM_MOUSEMOVE => {
+                    let pt = lparam_point(lparam);
+                    state.hover_pt = Some(pt);
+                    let mut rc = RECT::default();
+                    if GetClientRect(hwnd, &mut rc).is_ok() && !state.is_fullscreen {
+                        let layout = BarLayout::compute(rc.right, rc.bottom);
+                        match state.drag_target {
+                            DragTarget::Seek => {
+                                let secs = seek_from_x(&layout.seek, pt.x, state.duration_secs);
+                                state.position_secs = secs;
+                                state.seek_abs_secs = Some(secs);
+                            }
+                            DragTarget::Volume => {
+                                let v = volume_from_x(&layout.vol_wedge, pt.x);
+                                state.volume = v;
+                                state.muted = v <= 0.005;
+                                state.volume_set = Some(v);
+                            }
+                            DragTarget::None => {}
+                        }
+                        invalidate_bar(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                WM_LBUTTONUP => {
+                    if state.drag_target != DragTarget::None {
+                        state.drag_target = DragTarget::None;
+                        let _ = ReleaseCapture();
+                        invalidate_bar(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+                WM_LBUTTONDBLCLK => {
+                    let pt = lparam_point(lparam);
+                    let mut rc = RECT::default();
+                    if GetClientRect(hwnd, &mut rc).is_ok() && pt.y < rc.bottom - BAR_HEIGHT {
+                        state.toggle_fs_requested = true;
+                    }
+                    return LRESULT(0);
+                }
+                WM_KEYDOWN => {
+                    handle_keydown(state, wparam.0);
+                    return LRESULT(0);
                 }
                 WM_CLOSE | WM_DESTROY => {
                     state.should_close = true;
@@ -778,6 +1132,532 @@ mod win_player {
             }
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    fn handle_keydown(state: &mut WindowState, vk: usize) {
+        match vk {
+            VK_ESCAPE_CODE => state.should_close = true,
+            VK_SPACE_CODE => state.toggle_play_requested = true,
+            VK_S_CODE => state.stop_requested = true,
+            VK_F_CODE => state.toggle_fs_requested = true,
+            VK_E_CODE => state.frame_step_requested = true,
+            VK_M_CODE => state.toggle_mute_requested = true,
+            VK_L_CODE => state.loop_enabled = !state.loop_enabled,
+            VK_LEFT_CODE => state.seek_delta_secs -= 10.0,
+            VK_RIGHT_CODE => state.seek_delta_secs += 10.0,
+            VK_UP_CODE => state.volume_delta += 0.05,
+            VK_DOWN_CODE => state.volume_delta -= 0.05,
+            _ => {}
+        }
+    }
+
+    unsafe fn handle_bar_mouse_down(
+        hwnd: HWND,
+        state: &mut WindowState,
+        layout: &BarLayout,
+        pt: POINT,
+    ) {
+        if hit(&layout.seek, pt) {
+            state.drag_target = DragTarget::Seek;
+            SetCapture(hwnd);
+            let secs = seek_from_x(&layout.seek, pt.x, state.duration_secs);
+            state.position_secs = secs;
+            state.seek_abs_secs = Some(secs);
+        } else if hit(&layout.right_time, pt) {
+            state.show_remaining_time = !state.show_remaining_time;
+        } else if hit(&layout.play_btn, pt) {
+            state.toggle_play_requested = true;
+        } else if hit(&layout.back10_btn, pt) {
+            state.seek_delta_secs -= 10.0;
+        } else if hit(&layout.stop_btn, pt) {
+            state.stop_requested = true;
+        } else if hit(&layout.fwd10_btn, pt) {
+            state.seek_delta_secs += 10.0;
+        } else if hit(&layout.loop_btn, pt) {
+            state.loop_enabled = !state.loop_enabled;
+        } else if hit(&layout.rate_dec_btn, pt) {
+            state.rate_set = Some((state.rate - 0.25).clamp(0.5, 2.0));
+        } else if hit(&layout.rate_reset_btn, pt) {
+            state.rate_set = Some(1.0);
+        } else if hit(&layout.rate_inc_btn, pt) {
+            state.rate_set = Some((state.rate + 0.25).clamp(0.5, 2.0));
+        } else if hit(&layout.frame_btn, pt) {
+            state.frame_step_requested = true;
+        } else if hit(&layout.mute_btn, pt) {
+            state.toggle_mute_requested = true;
+        } else if hit(&layout.vol_wedge, pt) {
+            state.drag_target = DragTarget::Volume;
+            SetCapture(hwnd);
+            let v = volume_from_x(&layout.vol_wedge, pt.x);
+            state.volume = v;
+            state.muted = v <= 0.005;
+            state.volume_set = Some(v);
+        } else if hit(&layout.fs_btn, pt) {
+            state.toggle_fs_requested = true;
+        }
+    }
+
+    /// Pinta a barra de controles completa estilo VLC na base da janela de vídeo com double-buffer GDI (0 flicker).
+    unsafe fn paint_vlc_control_bar(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        client_w: i32,
+        client_h: i32,
+        state: &WindowState,
+    ) {
+        if client_w <= 0 || client_h <= 0 {
+            return;
+        }
+        let layout = BarLayout::compute(client_w, client_h);
+        let bar_top = layout.bar.top;
+        let bar_h = layout.bar.bottom - layout.bar.top;
+        if bar_h <= 0 {
+            return;
+        }
+
+        // Double-buffer offscreen
+        let mem_dc = CreateCompatibleDC(hdc);
+        let bmp = CreateCompatibleBitmap(hdc, client_w, bar_h);
+        let old_bmp = SelectObject(mem_dc, HGDIOBJ(bmp.0));
+
+        // Shift vertical para desenhar em coordenadas locais [0..bar_h]
+        let y_off = -bar_top;
+
+        // Fundo da barra + borda superior sutil
+        let bg_brush = CreateSolidBrush(COL_DECK_BG);
+        let local_bar = rect(0, 0, client_w, bar_h);
+        let _ = FillRect(mem_dc, &local_bar, bg_brush);
+        let _ = DeleteObject(bg_brush);
+
+        let top_line = rect(0, 0, client_w, 1);
+        let border_brush = CreateSolidBrush(COL_BORDER);
+        let _ = FillRect(mem_dc, &top_line, border_brush);
+        let _ = DeleteObject(border_brush);
+
+        let font_ui = create_ui_font(15, 600, "Segoe UI");
+        let font_mono = create_ui_font(14, 600, "Consolas");
+        let old_font = SelectObject(mem_dc, HGDIOBJ(font_mono.0));
+        let _ = SetBkMode(mem_dc, TRANSPARENT);
+
+        let hover = state.hover_pt;
+
+        // 1. Timestamps + Seekbar Laranja VLC
+        let pos_str = format_duration(state.position_secs);
+        let mut left_t_rc = rect(10, 10, 58, 32);
+        draw_text(mem_dc, &pos_str, &mut left_t_rc, COL_TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        let dur = state.duration_secs.max(0.1);
+        let right_str = if state.show_remaining_time && state.duration_secs > 0.0 {
+            format!("-{}", format_duration((state.duration_secs - state.position_secs).max(0.0)))
+        } else {
+            format_duration(state.duration_secs)
+        };
+        let mut right_t_rc = shift_y(layout.right_time, y_off);
+        draw_text(
+            mem_dc,
+            &right_str,
+            &mut right_t_rc,
+            COL_MUTED,
+            DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        let seek_loc = shift_y(layout.seek, y_off);
+        let seek_cy = (seek_loc.top + seek_loc.bottom) / 2;
+        let seek_hovered = hover.map(|p| hit(&layout.seek, p)).unwrap_or(false)
+            || state.drag_target == DragTarget::Seek;
+        let track_half = if seek_hovered { 4 } else { 3 };
+
+        fill_round_rect(
+            mem_dc,
+            rect(seek_loc.left, seek_cy - track_half, seek_loc.right, seek_cy + track_half),
+            6,
+            COL_TRACK_BG,
+            COL_TRACK_BG,
+        );
+
+        let frac = (state.position_secs / dur).clamp(0.0, 1.0);
+        let fill_x = seek_loc.left + ((seek_loc.right - seek_loc.left) as f64 * frac) as i32;
+        if fill_x > seek_loc.left {
+            fill_round_rect(
+                mem_dc,
+                rect(seek_loc.left, seek_cy - track_half, fill_x, seek_cy + track_half),
+                6,
+                COL_ORANGE,
+                COL_ORANGE,
+            );
+        }
+
+        // Marcador circular do seekbar
+        let kr = if seek_hovered { 7 } else { 5 };
+        draw_circle(mem_dc, fill_x, seek_cy, kr, COL_ORANGE, COL_WHITE, 2);
+
+        // Tooltip flutuante do tempo sob o cursor
+        if let Some(hp) = hover {
+            if hit(&layout.seek, hp) {
+                let h_secs = seek_from_x(&layout.seek, hp.x, state.duration_secs);
+                let tip_txt = format_duration(h_secs);
+                let tx = hp.x.clamp(seek_loc.left + 26, seek_loc.right - 26);
+                let mut tip_rc = rect(tx - 24, 1, tx + 24, 16);
+                fill_round_rect(mem_dc, tip_rc, 4, COL_TIP_BG, COL_ORANGE);
+                draw_text(
+                    mem_dc,
+                    &tip_txt,
+                    &mut tip_rc,
+                    COL_TEXT,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
+            }
+        }
+
+        // 2. Botões da linha inferior
+        SelectObject(mem_dc, HGDIOBJ(font_ui.0));
+
+        // Botão circular herói Play/Pause (Laranja VLC)
+        let play_loc = shift_y(layout.play_btn, y_off);
+        let play_hov = hover.map(|p| hit(&layout.play_btn, p)).unwrap_or(false);
+        let pcx = (play_loc.left + play_loc.right) / 2;
+        let pcy = (play_loc.top + play_loc.bottom) / 2;
+        draw_circle(
+            mem_dc,
+            pcx,
+            pcy,
+            18,
+            if play_hov { COL_ORANGE_HOVER } else { COL_ORANGE },
+            if play_hov { COL_ORANGE_HOVER } else { COL_ORANGE },
+            1,
+        );
+        if state.playing {
+            let wb = CreateSolidBrush(COL_WHITE);
+            let _ = FillRect(mem_dc, &rect(pcx - 6, pcy - 7, pcx - 2, pcy + 7), wb);
+            let _ = FillRect(mem_dc, &rect(pcx + 2, pcy - 7, pcx + 6, pcy + 7), wb);
+            let _ = DeleteObject(wb);
+        } else {
+            let tri = [
+                POINT { x: pcx - 4, y: pcy - 7 },
+                POINT { x: pcx + 8, y: pcy },
+                POINT { x: pcx - 4, y: pcy + 7 },
+            ];
+            fill_polygon(mem_dc, &tri, COL_WHITE);
+        }
+
+        draw_vlc_btn(mem_dc, shift_y(layout.back10_btn, y_off), "-10s", false, hover_in(&layout.back10_btn, hover));
+
+        // Stop (quadrado vetorial)
+        let stop_loc = shift_y(layout.stop_btn, y_off);
+        let stop_bg = if hover_in(&layout.stop_btn, hover) { COL_BTN_HOVER } else { COL_BTN };
+        fill_round_rect(mem_dc, stop_loc, 6, stop_bg, COL_BORDER);
+        let scx = (stop_loc.left + stop_loc.right) / 2;
+        let scy = (stop_loc.top + stop_loc.bottom) / 2;
+        let wb = CreateSolidBrush(COL_WHITE);
+        let _ = FillRect(mem_dc, &rect(scx - 5, scy - 5, scx + 5, scy + 5), wb);
+        let _ = DeleteObject(wb);
+
+        draw_vlc_btn(mem_dc, shift_y(layout.fwd10_btn, y_off), "+10s", false, hover_in(&layout.fwd10_btn, hover));
+        draw_vlc_btn(mem_dc, shift_y(layout.loop_btn, y_off), "Loop", state.loop_enabled, hover_in(&layout.loop_btn, hover));
+
+        draw_vlc_btn(mem_dc, shift_y(layout.rate_dec_btn, y_off), "-", false, hover_in(&layout.rate_dec_btn, hover));
+        let rate_str = format!("{:.2}x", state.rate);
+        draw_vlc_btn(
+            mem_dc,
+            shift_y(layout.rate_reset_btn, y_off),
+            &rate_str,
+            (state.rate - 1.0).abs() > 0.05,
+            hover_in(&layout.rate_reset_btn, hover),
+        );
+        draw_vlc_btn(mem_dc, shift_y(layout.rate_inc_btn, y_off), "+", false, hover_in(&layout.rate_inc_btn, hover));
+        draw_vlc_btn(mem_dc, shift_y(layout.frame_btn, y_off), "+1Q", false, hover_in(&layout.frame_btn, hover));
+
+        // Mute (alto-falante vetorial)
+        let mute_loc = shift_y(layout.mute_btn, y_off);
+        let mute_bg = if hover_in(&layout.mute_btn, hover) { COL_BTN_HOVER } else { COL_BTN };
+        fill_round_rect(mem_dc, mute_loc, 6, mute_bg, COL_BORDER);
+        paint_gdi_speaker(mem_dc, mute_loc, state.muted || state.volume <= 0.01);
+
+        // Rampa triangular clássica de volume VLC (15 barras verde -> laranja -> vermelho)
+        let vol_loc = shift_y(layout.vol_wedge, y_off);
+        let bars = 15i32;
+        let gap = 2i32;
+        let bw = ((vol_loc.right - vol_loc.left - (bars - 1) * gap) / bars).max(3);
+        let eff_vol = if state.muted { 0.0 } else { state.volume.clamp(0.0, 1.0) };
+        for i in 0..bars {
+            let ratio = (i + 1) as f32 / bars as f32;
+            let bh = 4 + (((vol_loc.bottom - vol_loc.top) - 4) as f32 * ratio) as i32;
+            let x = vol_loc.left + i * (bw + gap);
+            let lit = eff_vol >= (i as f32 / bars as f32) + 0.01;
+            let col = if !lit {
+                COL_TRACK_BG
+            } else if ratio <= 0.62 {
+                COL_GREEN
+            } else if ratio <= 0.85 {
+                COL_ORANGE
+            } else {
+                COL_RED
+            };
+            let b = CreateSolidBrush(col);
+            let _ = FillRect(mem_dc, &rect(x, vol_loc.bottom - bh, x + bw, vol_loc.bottom), b);
+            let _ = DeleteObject(b);
+        }
+
+        // Percentual do volume
+        SelectObject(mem_dc, HGDIOBJ(font_mono.0));
+        let pct_str = format!(
+            "{:>3}%",
+            if state.muted {
+                0
+            } else {
+                (state.volume * 100.0).round() as i32
+            }
+        );
+        let mut pct_rc = rect(vol_loc.right + 4, vol_loc.top, layout.fs_btn.left - 6, vol_loc.bottom);
+        draw_text(
+            mem_dc,
+            &pct_str,
+            &mut pct_rc,
+            if state.muted { COL_RED } else { COL_TEXT },
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+
+        // Botão Tela Cheia (cantos vetoriais [ ])
+        let fs_loc = shift_y(layout.fs_btn, y_off);
+        let fs_bg = if hover_in(&layout.fs_btn, hover) { COL_ORANGE } else { COL_BTN };
+        fill_round_rect(mem_dc, fs_loc, 6, fs_bg, COL_BORDER);
+        paint_gdi_fullscreen_icon(mem_dc, fs_loc);
+
+        // Blit final atômico (zero flicker)
+        let _ = BitBlt(hdc, 0, bar_top, client_w, bar_h, mem_dc, 0, 0, SRCCOPY);
+
+        SelectObject(mem_dc, old_font);
+        SelectObject(mem_dc, old_bmp);
+        let _ = DeleteObject(font_ui);
+        let _ = DeleteObject(font_mono);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(mem_dc);
+    }
+
+    unsafe fn paint_gdi_speaker(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        r: RECT,
+        muted: bool,
+    ) {
+        let cx = (r.left + r.right) / 2;
+        let cy = (r.top + r.bottom) / 2;
+        let fg = if muted { COL_RED } else { COL_TEXT };
+
+        let b = CreateSolidBrush(fg);
+        let _ = FillRect(hdc, &rect(cx - 8, cy - 3, cx - 4, cy + 3), b);
+        let _ = DeleteObject(b);
+
+        let cone = [
+            POINT { x: cx - 5, y: cy - 3 },
+            POINT { x: cx + 1, y: cy - 7 },
+            POINT { x: cx + 1, y: cy + 7 },
+            POINT { x: cx - 5, y: cy + 3 },
+        ];
+        fill_polygon(hdc, &cone, fg);
+
+        if muted {
+            let pen = CreatePen(PS_SOLID, 2, COL_RED);
+            let old = SelectObject(hdc, HGDIOBJ(pen.0));
+            let _ = MoveToEx(hdc, cx + 4, cy - 4, None);
+            let _ = LineTo(hdc, cx + 10, cy + 4);
+            let _ = MoveToEx(hdc, cx + 10, cy - 4, None);
+            let _ = LineTo(hdc, cx + 4, cy + 4);
+            SelectObject(hdc, old);
+            let _ = DeleteObject(pen);
+        } else {
+            let pen = CreatePen(PS_SOLID, 2, COL_ORANGE);
+            let old = SelectObject(hdc, HGDIOBJ(pen.0));
+            let _ = MoveToEx(hdc, cx + 5, cy - 4, None);
+            let _ = LineTo(hdc, cx + 7, cy);
+            let _ = LineTo(hdc, cx + 5, cy + 4);
+            SelectObject(hdc, old);
+            let _ = DeleteObject(pen);
+        }
+    }
+
+    unsafe fn paint_gdi_fullscreen_icon(hdc: windows::Win32::Graphics::Gdi::HDC, r: RECT) {
+        let cx = (r.left + r.right) / 2;
+        let cy = (r.top + r.bottom) / 2;
+        let pen = CreatePen(PS_SOLID, 2, COL_WHITE);
+        let old = SelectObject(hdc, HGDIOBJ(pen.0));
+        // 4 cantos de tela cheia
+        let _ = MoveToEx(hdc, cx - 7, cy - 2, None);
+        let _ = LineTo(hdc, cx - 7, cy - 6);
+        let _ = LineTo(hdc, cx - 3, cy - 6);
+
+        let _ = MoveToEx(hdc, cx + 3, cy - 6, None);
+        let _ = LineTo(hdc, cx + 7, cy - 6);
+        let _ = LineTo(hdc, cx + 7, cy - 2);
+
+        let _ = MoveToEx(hdc, cx - 7, cy + 2, None);
+        let _ = LineTo(hdc, cx - 7, cy + 6);
+        let _ = LineTo(hdc, cx - 3, cy + 6);
+
+        let _ = MoveToEx(hdc, cx + 3, cy + 6, None);
+        let _ = LineTo(hdc, cx + 7, cy + 6);
+        let _ = LineTo(hdc, cx + 7, cy + 2);
+
+        SelectObject(hdc, old);
+        let _ = DeleteObject(pen);
+    }
+
+    unsafe fn draw_vlc_btn(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        mut r: RECT,
+        label: &str,
+        active: bool,
+        hovered: bool,
+    ) {
+        let bg = if active {
+            COL_ORANGE
+        } else if hovered {
+            COL_BTN_HOVER
+        } else {
+            COL_BTN
+        };
+        let border = if active { COL_ORANGE } else { COL_BORDER };
+        fill_round_rect(hdc, r, 6, bg, border);
+        draw_text(
+            hdc,
+            label,
+            &mut r,
+            if active { COL_WHITE } else { COL_TEXT },
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+    }
+
+    unsafe fn fill_round_rect(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        r: RECT,
+        radius: i32,
+        fill: COLORREF,
+        stroke: COLORREF,
+    ) {
+        let brush = CreateSolidBrush(fill);
+        let pen = CreatePen(PS_SOLID, 1, stroke);
+        let old_b = SelectObject(hdc, HGDIOBJ(brush.0));
+        let old_p = SelectObject(hdc, HGDIOBJ(pen.0));
+        let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, radius, radius);
+        SelectObject(hdc, old_b);
+        SelectObject(hdc, old_p);
+        let _ = DeleteObject(brush);
+        let _ = DeleteObject(pen);
+    }
+
+    unsafe fn draw_circle(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        cx: i32,
+        cy: i32,
+        radius: i32,
+        fill: COLORREF,
+        stroke: COLORREF,
+        stroke_w: i32,
+    ) {
+        let brush = CreateSolidBrush(fill);
+        let pen = CreatePen(PS_SOLID, stroke_w, stroke);
+        let old_b = SelectObject(hdc, HGDIOBJ(brush.0));
+        let old_p = SelectObject(hdc, HGDIOBJ(pen.0));
+        let _ = Ellipse(hdc, cx - radius, cy - radius, cx + radius, cy + radius);
+        SelectObject(hdc, old_b);
+        SelectObject(hdc, old_p);
+        let _ = DeleteObject(brush);
+        let _ = DeleteObject(pen);
+    }
+
+    unsafe fn fill_polygon(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        pts: &[POINT],
+        fill: COLORREF,
+    ) {
+        let brush = CreateSolidBrush(fill);
+        let pen = CreatePen(PS_SOLID, 1, fill);
+        let old_b = SelectObject(hdc, HGDIOBJ(brush.0));
+        let old_p = SelectObject(hdc, HGDIOBJ(pen.0));
+        let _ = Polygon(hdc, pts);
+        SelectObject(hdc, old_b);
+        SelectObject(hdc, old_p);
+        let _ = DeleteObject(brush);
+        let _ = DeleteObject(pen);
+    }
+
+    unsafe fn draw_text(
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        text: &str,
+        rc: &mut RECT,
+        color: COLORREF,
+        flags: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT,
+    ) {
+        let _ = SetTextColor(hdc, color);
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        let _ = DrawTextW(hdc, &mut wide, rc, flags);
+    }
+
+    unsafe fn create_ui_font(
+        height: i32,
+        weight: i32,
+        face: &str,
+    ) -> windows::Win32::Graphics::Gdi::HFONT {
+        let wide = to_wide_null(face);
+        CreateFontW(
+            -height,
+            0,
+            0,
+            0,
+            weight,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5, // CLEARTYPE_QUALITY
+            0,
+            PCWSTR(wide.as_ptr()),
+        )
+    }
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn shift_y(r: RECT, dy: i32) -> RECT {
+        RECT {
+            left: r.left,
+            top: r.top + dy,
+            right: r.right,
+            bottom: r.bottom + dy,
+        }
+    }
+
+    fn hit(r: &RECT, pt: POINT) -> bool {
+        pt.x >= r.left && pt.x <= r.right && pt.y >= r.top && pt.y <= r.bottom
+    }
+
+    fn hover_in(r: &RECT, hover: Option<POINT>) -> bool {
+        hover.map(|p| hit(r, p)).unwrap_or(false)
+    }
+
+    fn lparam_point(lparam: LPARAM) -> POINT {
+        let raw = lparam.0 as u32;
+        POINT {
+            x: (raw & 0xFFFF) as i16 as i32,
+            y: ((raw >> 16) & 0xFFFF) as i16 as i32,
+        }
+    }
+
+    fn seek_from_x(seek_rc: &RECT, x: i32, duration_secs: f64) -> f64 {
+        let w = (seek_rc.right - seek_rc.left).max(1) as f64;
+        let frac = ((x - seek_rc.left) as f64 / w).clamp(0.0, 1.0);
+        frac * duration_secs.max(0.0)
+    }
+
+    fn volume_from_x(vol_rc: &RECT, x: i32) -> f32 {
+        let w = (vol_rc.right - vol_rc.left).max(1) as f32;
+        ((x - vol_rc.left) as f32 / w).clamp(0.0, 1.0)
     }
 
     fn to_wide_null(s: &str) -> Vec<u16> {

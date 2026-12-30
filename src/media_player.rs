@@ -223,13 +223,31 @@ pub fn format_duration(secs: f64) -> String {
     }
 }
 
+/// Formata duração com precisão de centésimos (`MM:SS.cc`) para inspeção quadro a quadro.
+pub fn format_duration_precise(secs: f64) -> String {
+    if !secs.is_finite() || secs <= 0.0 {
+        return "00:00.00".to_string();
+    }
+    let total_cs = (secs * 100.0).round() as u64;
+    let cs = total_cs % 100;
+    let total = total_cs / 100;
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let seconds = total % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}.{cs:02}")
+    } else {
+        format!("{minutes:02}:{seconds:02}.{cs:02}")
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod win_player {
-    use super::{format_duration, MediaCmd, MediaSnapshot};
+    use super::{format_duration, format_duration_precise, MediaCmd, MediaSnapshot};
     use std::path::PathBuf;
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::{Duration, Instant};
-    use windows::core::{PCWSTR, PROPVARIANT};
+    use windows::core::{implement, PCWSTR, PROPVARIANT};
     use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
     use windows::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
@@ -244,9 +262,10 @@ mod win_player {
         TRANSPARENT,
     };
     use windows::Win32::Media::MediaFoundation::{
-        IMFPMediaPlayer, MFPCreateMediaPlayer, MFP_MEDIAPLAYER_STATE_PAUSED,
-        MFP_MEDIAPLAYER_STATE_PLAYING, MFP_MEDIAPLAYER_STATE_STOPPED, MFP_OPTION_NONE,
-        MFP_POSITIONTYPE_100NS,
+        IMFPMediaPlayer, IMFPMediaPlayerCallback, IMFPMediaPlayerCallback_Impl,
+        MFPCreateMediaPlayer, MFP_EVENT_HEADER, MFP_EVENT_TYPE_FRAME_STEP, MFP_EVENT_TYPE_PAUSE,
+        MFP_EVENT_TYPE_POSITION_SET, MFP_MEDIAPLAYER_STATE_PAUSED, MFP_MEDIAPLAYER_STATE_PLAYING,
+        MFP_MEDIAPLAYER_STATE_STOPPED, MFP_OPTION_NONE, MFP_POSITIONTYPE_100NS,
     };
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -268,8 +287,50 @@ mod win_player {
     const PARENT_CLASS: &str = "BurnVlcHostWindowClass";
     const VIDEO_CHILD_CLASS: &str = "BurnVlcVideoChildClass";
     const BAR_HEIGHT: i32 = 86;
-    /// Duração aproximada de 1 quadro para retrocesso frame-a-frame (~25–30 fps).
-    const FRAME_STEP_BACK_SECS: f64 = 0.04;
+    /// Duração inicial padrão de 1 quadro (24 fps = 41,67 ms), calibrada dinamicamente
+    /// conforme os passos executados no vídeo aberto.
+    const DEFAULT_FRAME_DUR_SECS: f64 = 1.0 / 24.0;
+
+    /// Eventos assíncronos recebidos pelo `IMFPMediaPlayerCallback` na thread STA.
+    #[derive(Default)]
+    struct CallbackEvents {
+        pause_done: bool,
+        step_done: bool,
+        step_failed: bool,
+        pos_done: bool,
+    }
+
+    #[implement(IMFPMediaPlayerCallback)]
+    struct BurnMfpCallback {
+        events: Arc<Mutex<CallbackEvents>>,
+    }
+
+    impl IMFPMediaPlayerCallback_Impl for BurnMfpCallback_Impl {
+        fn OnMediaPlayerEvent(&self, peventheader: *const MFP_EVENT_HEADER) {
+            if peventheader.is_null() {
+                return;
+            }
+            let (ev_type, hr) = unsafe { ((*peventheader).eEventType, (*peventheader).hrEvent) };
+            if let Ok(mut ev) = self.events.lock() {
+                if ev_type == MFP_EVENT_TYPE_PAUSE {
+                    ev.pause_done = true;
+                } else if ev_type == MFP_EVENT_TYPE_FRAME_STEP {
+                    ev.step_done = true;
+                    ev.step_failed = hr.is_err();
+                } else if ev_type == MFP_EVENT_TYPE_POSITION_SET {
+                    ev.pos_done = true;
+                }
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum FrameOp {
+        Idle,
+        WaitingPause { started: Instant },
+        WaitingForward { started: Instant, before_pos: f64 },
+        WaitingBackward { started: Instant, before_pos: f64, retries: u8 },
+    }
 
     const VK_ESCAPE_CODE: usize = 0x1B;
     const VK_SPACE_CODE: usize = 0x20;
@@ -339,11 +400,11 @@ mod win_player {
             let bar_top = (client_h - BAR_HEIGHT).max(0);
             let bar = rect(0, bar_top, client_w, client_h);
 
-            // Linha 1: Tempo esq | Seekbar laranja | Tempo dir
+            // Linha 1: Tempo esq (com centésimos quando pausado) | Seekbar laranja | Tempo dir
             let seek_y0 = bar_top + 10;
             let seek_y1 = bar_top + 32;
-            let seek = rect(64, seek_y0, (client_w - 72).max(160), seek_y1);
-            let right_time = rect((client_w - 66).max(164), seek_y0, client_w - 8, seek_y1);
+            let seek = rect(78, seek_y0, (client_w - 72).max(170), seek_y1);
+            let right_time = rect((client_w - 66).max(174), seek_y0, client_w - 8, seek_y1);
 
             // Linha 2: Botões de transporte à esquerda, Volume + Tela Cheia à direita
             let row_y = bar_top + 42;
@@ -420,8 +481,10 @@ mod win_player {
         toggle_play_requested: bool,
         stop_requested: bool,
         toggle_fs_requested: bool,
-        frame_step_requested: bool,
-        frame_back_requested: bool,
+        pending_frame_steps: i32,
+        frame_op: FrameOp,
+        frame_dur_secs: f64,
+        last_was_paused_step: bool,
         toggle_mute_requested: bool,
         seek_abs_secs: Option<f64>,
         seek_delta_secs: f64,
@@ -440,6 +503,12 @@ mod win_player {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
+
+        let cb_events = Arc::new(Mutex::new(CallbackEvents::default()));
+        let cb: IMFPMediaPlayerCallback = BurnMfpCallback {
+            events: Arc::clone(&cb_events),
+        }
+        .into();
 
         let mut win_state = Box::new(WindowState {
             parent_hwnd: HWND::default(),
@@ -463,8 +532,10 @@ mod win_player {
             toggle_play_requested: false,
             stop_requested: false,
             toggle_fs_requested: false,
-            frame_step_requested: false,
-            frame_back_requested: false,
+            pending_frame_steps: 0,
+            frame_op: FrameOp::Idle,
+            frame_dur_secs: DEFAULT_FRAME_DUR_SECS,
+            last_was_paused_step: false,
             toggle_mute_requested: false,
             seek_abs_secs: None,
             seek_delta_secs: 0.0,
@@ -498,13 +569,13 @@ mod win_player {
         let wide_url = to_wide_null(&path.to_string_lossy());
         let mut player_opt: Option<IMFPMediaPlayer> = None;
 
-        // Passa o `video_hwnd` filho para que o vídeo ocupe a área superior e a barra VLC fique livre embaixo!
+        // Passa o `video_hwnd` filho + callback de eventos assíncronos do Media Foundation
         let create_res = unsafe {
             MFPCreateMediaPlayer(
                 PCWSTR(wide_url.as_ptr()),
                 true,
                 MFP_OPTION_NONE,
-                None,
+                &cb,
                 video_hwnd,
                 Some(&mut player_opt),
             )
@@ -567,10 +638,16 @@ mod win_player {
             // Ações vindas da barra VLC embutida / teclado na janela de vídeo
             if win_state.toggle_play_requested {
                 win_state.toggle_play_requested = false;
+                win_state.pending_frame_steps = 0;
+                win_state.frame_op = FrameOp::Idle;
+                win_state.last_was_paused_step = false;
                 toggle_play_pause(&player);
             }
             if win_state.stop_requested {
                 win_state.stop_requested = false;
+                win_state.pending_frame_steps = 0;
+                win_state.frame_op = FrameOp::Idle;
+                win_state.last_was_paused_step = false;
                 let _ = unsafe { player.Stop() };
             }
             if win_state.toggle_fs_requested {
@@ -586,14 +663,6 @@ mod win_player {
                     let _ = unsafe { player.UpdateVideo() };
                 }
             }
-            if win_state.frame_step_requested {
-                win_state.frame_step_requested = false;
-                let _ = unsafe { player.FrameStep() };
-            }
-            if win_state.frame_back_requested {
-                win_state.frame_back_requested = false;
-                step_frame_back(&player);
-            }
             if win_state.toggle_mute_requested {
                 win_state.toggle_mute_requested = false;
                 if let Ok(cur) = unsafe { player.GetMute() } {
@@ -603,6 +672,9 @@ mod win_player {
                 }
             }
             if let Some(abs) = win_state.seek_abs_secs.take() {
+                win_state.pending_frame_steps = 0;
+                win_state.frame_op = FrameOp::Idle;
+                win_state.last_was_paused_step = false;
                 let pv = PROPVARIANT::from((abs.max(0.0) * 10_000_000.0) as i64);
                 let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
                 win_state.position_secs = abs;
@@ -610,6 +682,9 @@ mod win_player {
             if win_state.seek_delta_secs.abs() > 0.01 {
                 let delta = win_state.seek_delta_secs;
                 win_state.seek_delta_secs = 0.0;
+                win_state.pending_frame_steps = 0;
+                win_state.frame_op = FrameOp::Idle;
+                win_state.last_was_paused_step = false;
                 seek_relative(&player, delta);
             }
             if let Some(vol) = win_state.volume_set.take() {
@@ -640,28 +715,48 @@ mod win_player {
             while let Ok(cmd) = rx.try_recv() {
                 match cmd {
                     MediaCmd::Play => {
+                        win_state.pending_frame_steps = 0;
+                        win_state.frame_op = FrameOp::Idle;
+                        win_state.last_was_paused_step = false;
                         let _ = unsafe { player.Play() };
                     }
                     MediaCmd::Pause => {
+                        win_state.pending_frame_steps = 0;
+                        win_state.frame_op = FrameOp::Idle;
+                        win_state.last_was_paused_step = false;
                         let _ = unsafe { player.Pause() };
                     }
                     MediaCmd::TogglePlayPause => {
+                        win_state.pending_frame_steps = 0;
+                        win_state.frame_op = FrameOp::Idle;
+                        win_state.last_was_paused_step = false;
                         toggle_play_pause(&player);
                     }
                     MediaCmd::Stop => {
+                        win_state.pending_frame_steps = 0;
+                        win_state.frame_op = FrameOp::Idle;
+                        win_state.last_was_paused_step = false;
                         let _ = unsafe { player.Stop() };
                     }
                     MediaCmd::FrameStep => {
-                        let _ = unsafe { player.FrameStep() };
+                        win_state.pending_frame_steps =
+                            win_state.pending_frame_steps.saturating_add(1);
                     }
                     MediaCmd::FrameStepBack => {
-                        step_frame_back(&player);
+                        win_state.pending_frame_steps =
+                            win_state.pending_frame_steps.saturating_sub(1);
                     }
                     MediaCmd::SeekSecs(secs) => {
+                        win_state.pending_frame_steps = 0;
+                        win_state.frame_op = FrameOp::Idle;
+                        win_state.last_was_paused_step = false;
                         let pv = PROPVARIANT::from((secs * 10_000_000.0) as i64);
                         let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
                     }
                     MediaCmd::SeekDelta(delta) => {
+                        win_state.pending_frame_steps = 0;
+                        win_state.frame_op = FrameOp::Idle;
+                        win_state.last_was_paused_step = false;
                         seek_relative(&player, delta);
                     }
                     MediaCmd::SetVolume(vol) => {
@@ -705,6 +800,18 @@ mod win_player {
 
             if close_now {
                 break;
+            }
+
+            // Máquina de estados sincronizada de avanço/retrocesso quadro a quadro (| (-) FPS (+) |)
+            if is_video {
+                let bar_dirty =
+                    process_frame_steps(&player, &mut win_state, &cb_events);
+                if bar_dirty
+                    && (!win_state.is_fullscreen || win_state.fs_bar_visible)
+                    && !parent_hwnd.0.is_null()
+                {
+                    invalidate_bar(parent_hwnd);
+                }
             }
 
             // Telemetria + Loop + Redesenho suave da barra VLC embutida (a cada 60ms)
@@ -779,12 +886,16 @@ mod win_player {
         }
     }
 
-    fn seek_relative(player: &IMFPMediaPlayer, delta_secs: f64) {
-        let cur = unsafe { player.GetPosition(&MFP_POSITIONTYPE_100NS) }
+    fn get_player_pos(player: &IMFPMediaPlayer) -> f64 {
+        unsafe { player.GetPosition(&MFP_POSITIONTYPE_100NS) }
             .ok()
             .and_then(|pv| i64::try_from(&pv).ok())
-            .map(|hns| hns as f64 / 10_000_000.0)
-            .unwrap_or(0.0);
+            .map(|hns| (hns as f64 / 10_000_000.0).max(0.0))
+            .unwrap_or(0.0)
+    }
+
+    fn seek_relative(player: &IMFPMediaPlayer, delta_secs: f64) {
+        let cur = get_player_pos(player);
         let dur = unsafe { player.GetDuration(&MFP_POSITIONTYPE_100NS) }
             .ok()
             .and_then(|pv| i64::try_from(&pv).ok())
@@ -795,10 +906,175 @@ mod win_player {
         let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
     }
 
-    fn step_frame_back(player: &IMFPMediaPlayer) {
-        let _ = unsafe { player.Pause() };
-        seek_relative(player, -FRAME_STEP_BACK_SECS);
-        let _ = unsafe { player.UpdateVideo() };
+    /// Executa passos quadro a quadro (`+` / `-`) sincronizados com os eventos assíncronos
+    /// do Media Foundation (`MFP_EVENT_TYPE_PAUSE`, `MFP_EVENT_TYPE_FRAME_STEP`, `MFP_EVENT_TYPE_POSITION_SET`),
+    /// garantindo pausa limpa antes do passo, calibração automática da duração de 1 quadro e
+    /// retrocesso exato (compensando o arredondamento para cima do `SetPosition` no MFPlay).
+    fn process_frame_steps(
+        player: &IMFPMediaPlayer,
+        win_state: &mut WindowState,
+        cb_events: &Arc<Mutex<CallbackEvents>>,
+    ) -> bool {
+        let mut bar_dirty = false;
+
+        // 1. Verifica conclusão da operação assíncrona em andamento
+        match win_state.frame_op {
+            FrameOp::Idle => {}
+            FrameOp::WaitingPause { started } => {
+                let done = cb_events.lock().map(|ev| ev.pause_done).unwrap_or(false)
+                    || unsafe { player.GetState() }
+                        .map(|st| st == MFP_MEDIAPLAYER_STATE_PAUSED)
+                        .unwrap_or(false)
+                    || started.elapsed() >= Duration::from_millis(450);
+                if done {
+                    win_state.playing = false;
+                    win_state.frame_op = FrameOp::Idle;
+                    win_state.last_was_paused_step = false;
+                    bar_dirty = true;
+                }
+            }
+            FrameOp::WaitingForward { started, before_pos } => {
+                let (done, failed) = cb_events
+                    .lock()
+                    .map(|ev| (ev.step_done, ev.step_failed))
+                    .unwrap_or((false, false));
+                if done || started.elapsed() >= Duration::from_millis(1200) {
+                    if failed {
+                        // Fallback para codecs que não implementam FrameStep nativo
+                        let target = (before_pos + win_state.frame_dur_secs * 1.1)
+                            .min(win_state.duration_secs.max(before_pos + 1.0));
+                        if let Ok(mut ev) = cb_events.lock() {
+                            ev.pos_done = false;
+                        }
+                        let pv = PROPVARIANT::from((target * 10_000_000.0) as i64);
+                        let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                        win_state.frame_op = FrameOp::WaitingBackward {
+                            started: Instant::now(),
+                            before_pos,
+                            retries: 2,
+                        };
+                    } else {
+                        let after = get_player_pos(player);
+                        let dt = after - before_pos;
+                        if win_state.last_was_paused_step && (0.008..=0.120).contains(&dt) {
+                            win_state.frame_dur_secs = dt;
+                        }
+                        win_state.position_secs = after;
+                        win_state.playing = false;
+                        win_state.last_was_paused_step = true;
+                        win_state.frame_op = FrameOp::Idle;
+                        let _ = unsafe { player.UpdateVideo() };
+                        bar_dirty = true;
+                    }
+                }
+            }
+            FrameOp::WaitingBackward {
+                started,
+                before_pos,
+                retries,
+            } => {
+                let done = cb_events.lock().map(|ev| ev.pos_done).unwrap_or(false)
+                    || started.elapsed() >= Duration::from_millis(1600);
+                if done {
+                    let after = get_player_pos(player);
+                    let _ = unsafe { player.UpdateVideo() };
+                    // Se o MFPlay arredondou de volta para o mesmo quadro (ex.: vídeo < 24fps),
+                    // amplia o passo automaticamente e tenta novamente uma vez.
+                    if after >= before_pos - 0.002 && before_pos > 0.05 && retries < 2 {
+                        win_state.frame_dur_secs = (win_state.frame_dur_secs * 1.5).min(0.25);
+                        let target = (before_pos - win_state.frame_dur_secs * 1.5).max(0.0);
+                        if let Ok(mut ev) = cb_events.lock() {
+                            ev.pos_done = false;
+                        }
+                        let pv = PROPVARIANT::from((target * 10_000_000.0) as i64);
+                        let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                        win_state.frame_op = FrameOp::WaitingBackward {
+                            started: Instant::now(),
+                            before_pos,
+                            retries: retries + 1,
+                        };
+                    } else {
+                        win_state.position_secs = after;
+                        win_state.playing = false;
+                        win_state.last_was_paused_step = true;
+                        win_state.frame_op = FrameOp::Idle;
+                        bar_dirty = true;
+                    }
+                }
+            }
+        }
+
+        // 2. Se livre e há passos pendentes, dispara o próximo passo limpo
+        if win_state.frame_op == FrameOp::Idle && win_state.pending_frame_steps != 0 {
+            let is_playing = unsafe { player.GetState() }
+                .map(|st| st == MFP_MEDIAPLAYER_STATE_PLAYING)
+                .unwrap_or(win_state.playing);
+
+            if is_playing {
+                if let Ok(mut ev) = cb_events.lock() {
+                    ev.pause_done = false;
+                }
+                let _ = unsafe { player.Pause() };
+                win_state.playing = false;
+                win_state.frame_op = FrameOp::WaitingPause {
+                    started: Instant::now(),
+                };
+                return true;
+            }
+
+            let before_pos = get_player_pos(player);
+            if win_state.pending_frame_steps > 0 {
+                win_state.pending_frame_steps -= 1;
+                if let Ok(mut ev) = cb_events.lock() {
+                    ev.step_done = false;
+                    ev.step_failed = false;
+                }
+                match unsafe { player.FrameStep() } {
+                    Ok(()) => {
+                        win_state.frame_op = FrameOp::WaitingForward {
+                            started: Instant::now(),
+                            before_pos,
+                        };
+                    }
+                    Err(_) => {
+                        let target = (before_pos + win_state.frame_dur_secs * 1.1)
+                            .min(win_state.duration_secs.max(before_pos + 1.0));
+                        if let Ok(mut ev) = cb_events.lock() {
+                            ev.pos_done = false;
+                        }
+                        let pv = PROPVARIANT::from((target * 10_000_000.0) as i64);
+                        let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                        win_state.frame_op = FrameOp::WaitingBackward {
+                            started: Instant::now(),
+                            before_pos,
+                            retries: 2,
+                        };
+                    }
+                }
+                bar_dirty = true;
+            } else {
+                // Agrupa cliques rápidos de retrocesso em 1 único seek preciso para (N + 0.5) quadros antes:
+                // como o MFPlay retorna o primeiro quadro com PTS >= target, recuar (N + 0.5) * frame_dur
+                // cai exatamente N quadros antes (1 clique = 1 quadro exato).
+                let steps_back = (-win_state.pending_frame_steps) as f64;
+                win_state.pending_frame_steps = 0;
+                let offset = (steps_back + 0.5) * win_state.frame_dur_secs;
+                let target = (before_pos - offset).max(0.0);
+                if let Ok(mut ev) = cb_events.lock() {
+                    ev.pos_done = false;
+                }
+                let pv = PROPVARIANT::from((target * 10_000_000.0) as i64);
+                let _ = unsafe { player.SetPosition(&MFP_POSITIONTYPE_100NS, &pv) };
+                win_state.frame_op = FrameOp::WaitingBackward {
+                    started: Instant::now(),
+                    before_pos,
+                    retries: 0,
+                };
+                bar_dirty = true;
+            }
+        }
+
+        bar_dirty
     }
 
     fn update_snapshot(
@@ -838,7 +1114,7 @@ mod win_player {
             win_state.playing = st == MFP_MEDIAPLAYER_STATE_PLAYING;
         }
         if let Some(p) = pos_secs {
-            if win_state.drag_target != DragTarget::Seek {
+            if win_state.drag_target != DragTarget::Seek && win_state.frame_op == FrameOp::Idle {
                 win_state.position_secs = p;
             }
         }
@@ -1292,8 +1568,15 @@ mod win_player {
                 WM_LBUTTONDBLCLK => {
                     let pt = lparam_point(lparam);
                     let mut rc = RECT::default();
-                    if GetClientRect(hwnd, &mut rc).is_ok() && pt.y < rc.bottom - BAR_HEIGHT {
-                        state.toggle_fs_requested = true;
+                    if GetClientRect(hwnd, &mut rc).is_ok() {
+                        if pt.y < rc.bottom - BAR_HEIGHT {
+                            state.toggle_fs_requested = true;
+                        } else if !state.is_fullscreen || state.fs_bar_visible {
+                            // Cliques rápidos nos botões da barra (ex.: (-) / (+) FPS) devem contar como cliques normais
+                            let layout = BarLayout::compute(rc.right, rc.bottom);
+                            handle_bar_mouse_down(hwnd, state, &layout, pt);
+                            invalidate_bar(hwnd);
+                        }
                     }
                     return LRESULT(0);
                 }
@@ -1324,8 +1607,12 @@ mod win_player {
             VK_SPACE_CODE => state.toggle_play_requested = true,
             VK_S_CODE => state.stop_requested = true,
             VK_F_CODE | VK_F11_CODE => state.toggle_fs_requested = true,
-            VK_E_CODE | VK_OEM_PERIOD_CODE => state.frame_step_requested = true,
-            VK_OEM_COMMA_CODE => state.frame_back_requested = true,
+            VK_E_CODE | VK_OEM_PERIOD_CODE => {
+                state.pending_frame_steps = state.pending_frame_steps.saturating_add(1);
+            }
+            VK_OEM_COMMA_CODE => {
+                state.pending_frame_steps = state.pending_frame_steps.saturating_sub(1);
+            }
             VK_M_CODE => state.toggle_mute_requested = true,
             VK_L_CODE => state.loop_enabled = !state.loop_enabled,
             VK_LEFT_CODE => state.seek_delta_secs -= 10.0,
@@ -1367,9 +1654,9 @@ mod win_player {
         } else if hit(&layout.rate_inc_btn, pt) {
             state.rate_set = Some((state.rate + 0.25).clamp(0.5, 2.0));
         } else if hit(&layout.fps_prev_btn, pt) {
-            state.frame_back_requested = true;
+            state.pending_frame_steps = state.pending_frame_steps.saturating_sub(1);
         } else if hit(&layout.fps_next_btn, pt) {
-            state.frame_step_requested = true;
+            state.pending_frame_steps = state.pending_frame_steps.saturating_add(1);
         } else if hit(&layout.fps_label, pt) {
             state.toggle_play_requested = true;
         } else if hit(&layout.mute_btn, pt) {
@@ -1429,10 +1716,20 @@ mod win_player {
 
         let hover = state.hover_pt;
 
-        // 1. Timestamps + Seekbar Laranja VLC
-        let pos_str = format_duration(state.position_secs);
-        let mut left_t_rc = rect(10, 10, 58, 32);
-        draw_text(mem_dc, &pos_str, &mut left_t_rc, COL_TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        // 1. Timestamps + Seekbar Laranja VLC (mostra centésimos quando pausado para ver cada frame!)
+        let pos_str = if !state.playing {
+            format_duration_precise(state.position_secs)
+        } else {
+            format_duration(state.position_secs)
+        };
+        let mut left_t_rc = rect(8, 10, 74, 32);
+        draw_text(
+            mem_dc,
+            &pos_str,
+            &mut left_t_rc,
+            if !state.playing { COL_ORANGE_HOVER } else { COL_TEXT },
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+        );
 
         let dur = state.duration_secs.max(0.1);
         let right_str = if state.show_remaining_time && state.duration_secs > 0.0 {
@@ -1568,7 +1865,11 @@ mod win_player {
             mem_dc,
             "FPS",
             &mut fps_lbl_rc,
-            COL_ORANGE,
+            if state.frame_op != FrameOp::Idle {
+                COL_WHITE
+            } else {
+                COL_ORANGE
+            },
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
         draw_vlc_btn(
@@ -1902,6 +2203,9 @@ mod tests {
         assert_eq!(format_duration(65.0), "01:05");
         assert_eq!(format_duration(3661.0), "01:01:01");
         assert_eq!(format_duration(-5.0), "00:00");
+        assert_eq!(format_duration_precise(0.0), "00:00.00");
+        assert_eq!(format_duration_precise(2.125), "00:02.13");
+        assert_eq!(format_duration_precise(3661.5), "1:01:01.50");
     }
 
     #[test]

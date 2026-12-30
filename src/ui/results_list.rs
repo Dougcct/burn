@@ -129,9 +129,122 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
     let row_height = if has_snippets {
         DETAILED_GREP_ROW_HEIGHT
     } else {
-        DETAILED_ROW_HEIGHT
+        DETAILED_ROW_HEIGHT + 4.0
     };
+
+    let scrollbar_reserve = 14.0_f32;
+    let full_width = ui.available_width();
+    let content_width = (full_width - scrollbar_reserve).max(460.0);
+
     let mut action: Option<RowAction> = None;
+
+    // Cabeçalho clicável no Modo Lista (TIPO | NOME | CAMINHO | TAMANHO | MODIFICADO)
+    let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(full_width, 28.0), Sense::hover());
+    ui.painter()
+        .rect_filled(hdr_rect, Rounding::same(6.0), p.bg_panel);
+    ui.painter()
+        .rect_stroke(hdr_rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.border));
+
+    let list_left = hdr_rect.left() + 10.0;
+    let list_right = hdr_rect.left() + content_width - 10.0;
+    let col_badge = (list_left, list_left + 46.0);
+    let col_date = ((list_right - 122.0).max(list_left + 220.0), list_right);
+    let col_size = ((col_date.0 - 94.0).max(list_left + 140.0), col_date.0 - 10.0);
+    let mid_left = col_badge.1 + 10.0;
+    let mid_right = (col_size.0 - 10.0).max(mid_left + 120.0);
+    let col_name_hdr = (mid_left, mid_left + 72.0);
+    let col_path_hdr = (mid_left + 82.0, (mid_left + 170.0).min(mid_right));
+
+    let hdr_font = egui::FontId::proportional(10.5);
+    let sort = props.current_sort;
+
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        col_badge,
+        "TIPO",
+        egui::Align2::LEFT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::TypeAsc,
+        SortOrder::TypeDesc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        col_name_hdr,
+        "NOME",
+        egui::Align2::LEFT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::NameAsc,
+        SortOrder::NameDesc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        col_path_hdr,
+        "CAMINHO",
+        egui::Align2::LEFT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::PathAsc,
+        SortOrder::PathDesc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        col_size,
+        "TAMANHO",
+        egui::Align2::RIGHT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::SizeDesc,
+        SortOrder::SizeAsc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        col_date,
+        "MODIFICADO",
+        egui::Align2::RIGHT_CENTER,
+        hdr_font,
+        sort,
+        SortOrder::ModifiedDesc,
+        SortOrder::ModifiedAsc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+
+    for &sep_x in &[
+        col_name_hdr.0 - 5.0,
+        col_path_hdr.0 - 5.0,
+        col_size.0 - 5.0,
+        col_date.0 - 5.0,
+    ] {
+        ui.painter().line_segment(
+            [
+                egui::pos2(sep_x, hdr_rect.top() + 5.0),
+                egui::pos2(sep_x, hdr_rect.bottom() - 5.0),
+            ],
+            Stroke::new(1.0_f32, p.border),
+        );
+    }
+
+    ui.add_space(3.0);
 
     ScrollArea::vertical()
         .id_salt("burn_results_scroll_detailed")
@@ -146,7 +259,7 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                 let snippet = props.content_snippets.get(&m.entry_index);
 
                 let (rect, response) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), row_height - 2.0),
+                    Vec2::new(content_width, row_height - 2.0),
                     Sense::click(),
                 );
 
@@ -169,69 +282,59 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                         action = Some(RowAction::Open(full_path.clone()));
                     }
                 }
-                attach_context_menu(&response, entry, m.entry_index, &full_path, is_fav, &mut action);
+                attach_context_menu(
+                    &response,
+                    entry,
+                    m.entry_index,
+                    &full_path,
+                    is_fav,
+                    &mut action,
+                );
 
-                let inner_rect = rect.shrink2(Vec2::new(10.0, 5.0));
-                let mut child_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+                let r_left = rect.left() + 10.0;
+                let r_right = rect.right() - 10.0;
+                let r_date_l = (r_right - 122.0).max(r_left + 220.0);
+                let r_size_r = r_date_l - 10.0;
+                let r_size_l = (r_size_r - 84.0).max(r_left + 140.0);
+                let r_mid_l = r_left + 56.0;
+                let r_mid_r = (r_size_l - 10.0).max(r_mid_l + 120.0);
 
-                child_ui.horizontal_centered(|ui| {
-                    draw_badge(ui, entry, 44.0, 28.0);
-                    ui.add_space(8.0);
+                // Badge sob a coluna TIPO
+                let badge_rect = egui::Rect::from_center_size(
+                    egui::pos2(r_left + 22.0, rect.center().y),
+                    Vec2::new(44.0, 28.0),
+                );
+                paint_badge_in_rect(ui, entry, badge_rect);
 
-                    let info_width = (ui.available_width() - 295.0).max(160.0);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(info_width, inner_rect.height()),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            ui.horizontal(|ui| {
-                                if is_fav {
-                                    ui.label(RichText::new("★").size(13.0).color(p.warning));
-                                }
-                                let name_mask =
-                                    compute_highlight_mask(&entry.name, props.highlight_tokens);
-                                let name_job = build_highlighted_job(
-                                    &entry.name,
-                                    &name_mask,
-                                    14.5,
-                                    p.text_primary,
-                                    p.hl_fg,
-                                    p.hl_bg,
-                                );
-                                ui.add(egui::Label::new(name_job).truncate());
-                            });
+                // Área central: Nome + categoria/unidade + botões rápidos (linha 1) e Caminho + Grep (linha 2)
+                let mid_rect = egui::Rect::from_min_max(
+                    egui::pos2(r_mid_l, rect.top() + 5.0),
+                    egui::pos2(r_mid_r, rect.bottom() - 5.0),
+                );
+                let mut mid_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(mid_rect)
+                        .layout(egui::Layout::top_down(egui::Align::LEFT)),
+                );
+                mid_ui.set_clip_rect(mid_rect.intersect(ui.clip_rect()));
 
-                            let dir_mask =
-                                compute_highlight_mask(&entry.dir, props.highlight_tokens);
-                            let dir_job = build_highlighted_job(
-                                &entry.dir,
-                                &dir_mask,
-                                11.5,
-                                p.text_secondary,
-                                p.hl_fg,
-                                p.hl_bg,
-                            );
-                            ui.add(egui::Label::new(dir_job).truncate());
-
-                            if let Some(snip) = snippet {
-                                let snip_line = format!(
-                                    "L{} ({}x): {}",
-                                    snip.line_number, snip.match_count, snip.snippet
-                                );
-                                ui.add(
-                                    egui::Label::new(
-                                        RichText::new(snip_line)
-                                            .size(11.0)
-                                            .monospace()
-                                            .color(p.hl_fg),
-                                    )
-                                    .truncate(),
-                                );
-                            }
-                        },
+                mid_ui.horizontal(|ui| {
+                    if is_fav {
+                        ui.label(RichText::new("★").size(13.0).color(p.warning));
+                    }
+                    let name_mask = compute_highlight_mask(&entry.name, props.highlight_tokens);
+                    let name_job = build_highlighted_job(
+                        &entry.name,
+                        &name_mask,
+                        14.0,
+                        p.text_primary,
+                        p.hl_fg,
+                        p.hl_bg,
                     );
+                    ui.add(egui::Label::new(name_job).truncate());
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if is_selected || is_hovered {
+                    if is_selected || is_hovered {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
                                 .small_button(if is_fav { "★" } else { "☆" })
                                 .on_hover_text("Fixar / Remover dos Favoritos")
@@ -253,57 +356,79 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                             {
                                 action = Some(RowAction::Reveal(full_path.clone()));
                             }
-                            if ui
-                                .small_button(RichText::new("Abrir").color(p.text_primary))
-                                .on_hover_text("Abrir no aplicativo padrão do Windows (Enter)")
-                                .clicked()
-                            {
-                                action = Some(RowAction::Open(full_path.clone()));
-                            }
                             if can_quick_view(&entry.ext_lower, entry.is_dir)
                                 && ui
                                     .small_button(
                                         RichText::new("Visualizar").strong().color(p.accent),
                                     )
                                     .on_hover_text(
-                                        "Abrir instantaneamente dentro do Burn (Ctrl+P ou Espaço)",
+                                        "Abrir instantaneamente no Burn (Duplo clique / Ctrl+P)",
                                     )
                                     .clicked()
                             {
                                 action = Some(RowAction::QuickView(m.entry_index));
                             }
-                        } else {
-                            ui.vertical(|ui| {
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Min),
-                                    |ui| {
-                                        let size_str = if entry.is_dir {
-                                            "Pasta".to_string()
-                                        } else {
-                                            format_size(entry.size)
-                                        };
-                                        ui.label(
-                                            RichText::new(size_str)
-                                                .size(12.0)
-                                                .strong()
-                                                .color(p.text_primary),
-                                        );
-                                    },
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Min),
-                                    |ui| {
-                                        ui.label(
-                                            RichText::new(format_timestamp(entry.modified_secs))
-                                                .size(11.0)
-                                                .color(p.text_muted),
-                                        );
-                                    },
-                                );
-                            });
-                        }
-                    });
+                        });
+                    }
                 });
+
+                mid_ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} • {}:\\", entry.category.label(), entry.drive))
+                            .size(10.5)
+                            .color(p.text_muted),
+                    );
+                    ui.label(RichText::new("|").size(10.5).color(p.border));
+                    let dir_mask = compute_highlight_mask(&entry.dir, props.highlight_tokens);
+                    let dir_job = build_highlighted_job(
+                        &entry.dir,
+                        &dir_mask,
+                        11.5,
+                        p.text_secondary,
+                        p.hl_fg,
+                        p.hl_bg,
+                    );
+                    ui.add(egui::Label::new(dir_job).truncate());
+                });
+
+                if let Some(snip) = snippet {
+                    let snip_line = format!(
+                        "L{} ({}x): {}",
+                        snip.line_number, snip.match_count, snip.snippet
+                    );
+                    mid_ui.add(
+                        egui::Label::new(
+                            RichText::new(snip_line)
+                                .size(11.0)
+                                .monospace()
+                                .color(p.hl_fg),
+                        )
+                        .truncate(),
+                    );
+                }
+
+                // Coluna TAMANHO (sempre visível, nunca escondida pelo hover/seleção)
+                let size_str = if entry.is_dir {
+                    "Pasta".to_string()
+                } else {
+                    format_size(entry.size)
+                };
+                ui.painter().text(
+                    egui::pos2(r_size_r, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    size_str,
+                    egui::FontId::proportional(12.0),
+                    p.text_primary,
+                );
+
+                // Coluna MODIFICADO (sempre visível, alinhada sob o cabeçalho MODIFICADO)
+                ui.painter().text(
+                    egui::pos2(r_right, rect.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    format_timestamp(entry.modified_secs),
+                    egui::FontId::proportional(11.0),
+                    p.text_muted,
+                );
             }
         });
 
@@ -688,26 +813,6 @@ fn row_background(pos: usize, is_selected: bool, is_hovered: bool, p: Palette) -
     } else {
         p.bg_app
     }
-}
-
-fn draw_badge(ui: &mut egui::Ui, entry: &FileEntry, width: f32, height: f32) {
-    let badge_color = category_color(entry.category);
-    let badge_text = if !entry.is_dir && !entry.ext_lower.is_empty() && entry.ext_lower.len() <= 4 {
-        entry.ext_lower.to_ascii_uppercase()
-    } else {
-        entry.category.badge().to_string()
-    };
-
-    let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-    ui.painter()
-        .rect_filled(badge_rect, Rounding::same(5.0), badge_color);
-    ui.painter().text(
-        badge_rect.center(),
-        egui::Align2::CENTER_CENTER,
-        badge_text,
-        egui::FontId::proportional(if height < 24.0 { 9.5 } else { 10.5 }),
-        Color32::WHITE,
-    );
 }
 
 fn attach_context_menu(

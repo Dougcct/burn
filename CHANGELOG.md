@@ -4,6 +4,11 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.4.3] - 2026-12-30
+
+### Melhorado
+- **Título informativo na barra superior do Burn Player ([src/media_player.rs](src/media_player.rs)):** atualizado de `Burn VLC Player — <arquivo>` para o padrão **`[Ícone] | Burn Player — <Nome do arquivo> | <Tamanho> | <Local>`**, exibindo imediatamente o tamanho formatado e a pasta de origem do vídeo na própria barra da janela.
+
 ## [1.4.2] - 2026-12-30
 
 ### Corrigido

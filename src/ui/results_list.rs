@@ -439,7 +439,7 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                         .max_rect(name_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
-                name_ui.set_clip_rect(name_rect);
+                name_ui.set_clip_rect(name_rect.intersect(ui.clip_rect()));
                 if is_fav {
                     name_ui.label(RichText::new("★").size(11.5).color(p.warning));
                 }
@@ -464,7 +464,7 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                         .max_rect(dir_rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
-                dir_ui.set_clip_rect(dir_rect);
+                dir_ui.set_clip_rect(dir_rect.intersect(ui.clip_rect()));
                 let dir_mask = compute_highlight_mask(&entry.dir, props.highlight_tokens);
                 let dir_job = build_highlighted_job(
                     &entry.dir,

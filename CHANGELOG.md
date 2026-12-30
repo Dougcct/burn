@@ -4,6 +4,14 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.4.2] - 2026-12-30
+
+### Corrigido
+- **Eliminada a janela duplicada de controles ao abrir vídeos ([src/ui/quick_viewer.rs](src/ui/quick_viewer.rs), [src/ui/mod.rs](src/ui/mod.rs)):**
+  - Ao abrir um vídeo, o Burn agora exibe **apenas a janela nativa unificada `Burn VLC Player`** (que já possui toda a barra de controles estilo VLC embutida diretamente no vídeo: seekbar, Play/Pause, `-10s`/`+10s`, Stop, Loop, Velocidade, `| (-) FPS (+) |`, volume triangular e Tela Cheia), removendo o modal flutuante redundante que antes aparecia dentro da janela principal do Burn.
+  - A janela principal do Burn permanece totalmente livre para continuar pesquisando arquivos enquanto o vídeo reproduz, exibindo apenas um indicador discreto na barra de status inferior (`Vídeo ativo: <arquivo> [Focar] [Fechar]`).
+  - Caso o vídeo utilize um codec não disponível no Windows Media Foundation, o Burn ainda exibe automaticamente um aviso compacto com botão de 1 clique para **`Abrir no Aplicativo Padrão do Windows`**.
+
 ## [1.4.1] - 2026-12-30
 
 ### Melhorado

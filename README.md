@@ -7,7 +7,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Linguagem-Rust%20100%25-FF6B35?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 100%" />
   <img src="https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20(.exe)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows .exe" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.4.1-2EA043?style=for-the-badge" alt="Versão 1.4.1" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.4.2-2EA043?style=for-the-badge" alt="Versão 1.4.2" />
   <img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-blue?style=for-the-badge" alt="Licença MIT" />
 </p>
 

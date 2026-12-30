@@ -4,6 +4,13 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.4.1] - 2026-12-30
+
+### Melhorado
+- **Modo Lista Detalhada ([src/ui/results_list.rs](src/ui/results_list.rs)):**
+  - Adicionado cabeçalho fixo e clicável (`TIPO | NOME | CAMINHO | TAMANHO | MODIFICADO`) também no Modo Lista, permitindo ordenar diretamente pelas colunas com o mesmo nível de clareza do Modo Tabela.
+  - Colunas **`TAMANHO`** e **`MODIFICADO`** agora ficam **sempre visíveis** à direita em todas as linhas (não somem mais ao selecionar ou passar o mouse), acompanhadas de categoria e unidade (`Código • C:\`) junto ao caminho completo.
+
 ## [1.4.0] - 2026-12-30
 
 ### Adicionado

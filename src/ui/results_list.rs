@@ -7,6 +7,7 @@
 use crate::format::{format_size, format_timestamp};
 use crate::model::{ContentSnippet, FileEntry, SearchMatch, ViewMode};
 use crate::search::compute_highlight_mask;
+use crate::ui::quick_viewer::can_quick_view;
 use crate::ui::theme::{build_highlighted_job, category_color, Palette};
 use egui::{Color32, RichText, Rounding, ScrollArea, Sense, Stroke, Vec2};
 use std::collections::HashMap;
@@ -20,6 +21,8 @@ const TABLE_ROW_HEIGHT: f32 = 30.0;
 pub enum RowAction {
     /// Seleciona o item para exibição no painel lateral.
     Select(usize),
+    /// Abre o arquivo instantaneamente no Visualizador Integrado do Burn.
+    QuickView(usize),
     /// Abre o arquivo ou pasta no aplicativo padrão do Windows.
     Open(String),
     /// Abre o Windows Explorer com o arquivo selecionado.
@@ -168,7 +171,7 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                     draw_badge(ui, entry, 44.0, 28.0);
                     ui.add_space(8.0);
 
-                    let info_width = (ui.available_width() - 220.0).max(180.0);
+                    let info_width = (ui.available_width() - 295.0).max(160.0);
                     ui.allocate_ui_with_layout(
                         Vec2::new(info_width, inner_rect.height()),
                         egui::Layout::top_down(egui::Align::LEFT),
@@ -244,11 +247,23 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                                 action = Some(RowAction::Reveal(full_path.clone()));
                             }
                             if ui
-                                .small_button(RichText::new("Abrir").color(p.accent))
-                                .on_hover_text("Abrir arquivo (Enter)")
+                                .small_button(RichText::new("Abrir").color(p.text_primary))
+                                .on_hover_text("Abrir no aplicativo padrão do Windows (Enter)")
                                 .clicked()
                             {
                                 action = Some(RowAction::Open(full_path.clone()));
+                            }
+                            if can_quick_view(&entry.ext_lower, entry.is_dir)
+                                && ui
+                                    .small_button(
+                                        RichText::new("Visualizar").strong().color(p.accent),
+                                    )
+                                    .on_hover_text(
+                                        "Abrir instantaneamente dentro do Burn (Ctrl+P ou Espaço)",
+                                    )
+                                    .clicked()
+                            {
+                                action = Some(RowAction::QuickView(m.entry_index));
                             }
                         } else {
                             ui.vertical(|ui| {
@@ -581,7 +596,14 @@ fn attach_context_menu(
     action: &mut Option<RowAction>,
 ) {
     response.context_menu(|ui| {
-        if ui.button("Abrir Arquivo (Enter)").clicked() {
+        if can_quick_view(&entry.ext_lower, entry.is_dir) {
+            if ui.button("Visualizar no Burn (Ctrl+P)").clicked() {
+                *action = Some(RowAction::QuickView(entry_index));
+                ui.close_menu();
+            }
+            ui.separator();
+        }
+        if ui.button("Abrir no Windows (Enter)").clicked() {
             *action = Some(RowAction::Open(full_path.to_string()));
             ui.close_menu();
         }

@@ -1,6 +1,7 @@
 //! Módulo principal da interface gráfica nativa do Burn (`eframe::App`).
 
 pub mod inspector;
+pub mod quick_viewer;
 pub mod results_list;
 pub mod search_bar;
 pub mod settings_modal;
@@ -22,6 +23,7 @@ use crate::model::{
 use crate::query::ParsedQuery;
 use crate::search::{execute_search, SearchOptions};
 use crate::ui::inspector::{show_inspector, ImagePreviewState, InspectorAction};
+use crate::ui::quick_viewer::{QuickViewKind, QuickViewer, QuickViewerAction};
 use crate::ui::results_list::{show_results_list, ResultsListProps, RowAction};
 use crate::ui::search_bar::{show_search_bar, SearchBarProps};
 use crate::ui::settings_modal::{show_settings_modal, SettingsModalState};
@@ -75,6 +77,7 @@ pub struct BurnApp {
 
     show_favorites_bar: bool,
     settings_modal: SettingsModalState,
+    quick_viewer: QuickViewer,
     last_exported_path: Option<String>,
     toast: Option<(String, bool, Instant)>,
 }
@@ -140,6 +143,7 @@ impl BurnApp {
             focus_search_requested: true,
             show_favorites_bar,
             settings_modal: SettingsModalState::default(),
+            quick_viewer: QuickViewer::default(),
             last_exported_path: None,
             toast: None,
         };
@@ -524,7 +528,7 @@ impl BurnApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.settings_modal.open {
+        if self.settings_modal.open || self.quick_viewer.is_open() {
             return;
         }
 
@@ -536,6 +540,7 @@ impl BurnApp {
             move_up,
             open_selected,
             reveal_selected,
+            quick_view_selected,
             copy_selected,
             reindex,
         ) = ctx.input(|i| {
@@ -548,6 +553,8 @@ impl BurnApp {
                 i.key_pressed(egui::Key::ArrowUp),
                 !ctrl && i.key_pressed(egui::Key::Enter),
                 ctrl && i.key_pressed(egui::Key::Enter),
+                (ctrl && i.key_pressed(egui::Key::P))
+                    || (!search_focused && !self.content_bar_open && i.key_pressed(egui::Key::Space)),
                 ctrl && i.key_pressed(egui::Key::C) && (shift || !search_focused),
                 i.key_pressed(egui::Key::F5),
             )
@@ -584,6 +591,12 @@ impl BurnApp {
             self.sync_preview(ctx);
         }
 
+        if quick_view_selected {
+            if let Some(idx) = self.selected_entry_index() {
+                self.open_quick_viewer(ctx, idx);
+            }
+        }
+
         if open_selected && !self.content_bar_open {
             if let Some(entry) = self.selected_entry() {
                 let path = entry.full_path();
@@ -610,6 +623,53 @@ impl BurnApp {
         if reindex {
             self.start_reindex(true);
         }
+    }
+
+    fn open_quick_viewer(&mut self, ctx: &egui::Context, entry_index: usize) {
+        if let Some(entry) = self.entries.get(entry_index).cloned() {
+            self.record_current_query_in_history();
+            self.quick_viewer.open_entry(ctx, &entry);
+        }
+    }
+
+    fn viewer_sibling_positions(&self, kind: QuickViewKind) -> Vec<(usize, usize)> {
+        self.active_matches()
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, m)| {
+                let entry = self.entries.get(m.entry_index)?;
+                if QuickViewKind::classify(&entry.ext_lower, entry.is_dir) == kind {
+                    Some((pos, m.entry_index))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    fn navigate_viewer_sibling(&mut self, ctx: &egui::Context, delta: isize) {
+        let kind = self.quick_viewer.kind();
+        let siblings = self.viewer_sibling_positions(kind);
+        if siblings.len() <= 1 {
+            return;
+        }
+        let cur_path = self.quick_viewer.current_path();
+        let cur_idx = siblings
+            .iter()
+            .position(|&(_, entry_idx)| {
+                self.entries
+                    .get(entry_idx)
+                    .map(|e| e.full_path().eq_ignore_ascii_case(cur_path))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(0);
+
+        let len = siblings.len() as isize;
+        let next_idx = ((cur_idx as isize + delta).rem_euclid(len)) as usize;
+        let (list_pos, entry_idx) = siblings[next_idx];
+        self.selected_pos = Some(list_pos);
+        self.sync_preview(ctx);
+        self.open_quick_viewer(ctx, entry_idx);
     }
 
     fn execute_shell_open(&mut self, path: &str) {
@@ -715,6 +775,24 @@ impl eframe::App for BurnApp {
         }
         if settings_events.reindex_requested {
             self.start_reindex(true);
+        }
+
+        // Visualizador Integrado Nativo (Burn Notepad, Galeria, Áudio e Vídeo)
+        if self.quick_viewer.is_open() {
+            let has_siblings = self.viewer_sibling_positions(self.quick_viewer.kind()).len() > 1;
+            if let Some(qv_action) = self.quick_viewer.show(ctx, palette, has_siblings) {
+                match qv_action {
+                    QuickViewerAction::OpenExternal(p) => self.execute_shell_open(&p),
+                    QuickViewerAction::RevealInExplorer(p) => self.execute_shell_reveal(&p),
+                    QuickViewerAction::CopyText(txt, msg) => {
+                        self.execute_copy_text(ctx, txt, &msg)
+                    }
+                    QuickViewerAction::NavigateSibling(delta) => {
+                        self.navigate_viewer_sibling(ctx, delta)
+                    }
+                    QuickViewerAction::Toast(msg, is_err) => self.set_toast(msg, is_err),
+                }
+            }
         }
 
         // Painel Superior: Cabeçalho + Busca + Conteúdo + Filtros + Favoritos
@@ -900,7 +978,7 @@ impl eframe::App for BurnApp {
                         } else {
                             ui.label(
                                 RichText::new(
-                                    "Botão direito: ações extras | Ctrl+F Buscar | Enter Abrir | Ctrl+Enter Explorer | F5 Reindexar",
+                                    "Ctrl+P Visualizar no Burn | Enter Abrir Windows | Ctrl+Enter Explorer | F5 Reindexar",
                                 )
                                 .size(11.0)
                                 .color(palette.text_muted),
@@ -948,6 +1026,11 @@ impl eframe::App for BurnApp {
 
             if let Some(act) = inspector_action {
                 match act {
+                    InspectorAction::QuickView => {
+                        if let Some(idx) = self.selected_entry_index() {
+                            self.open_quick_viewer(ctx, idx);
+                        }
+                    }
                     InspectorAction::Open(p) => {
                         self.record_current_query_in_history();
                         self.execute_shell_open(&p);
@@ -1017,6 +1100,9 @@ impl eframe::App for BurnApp {
                 RowAction::Select(pos) => {
                     self.selected_pos = Some(pos);
                     self.sync_preview(ctx);
+                }
+                RowAction::QuickView(entry_idx) => {
+                    self.open_quick_viewer(ctx, entry_idx);
                 }
                 RowAction::Open(p) => {
                     self.record_current_query_in_history();

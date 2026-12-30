@@ -5,6 +5,7 @@ use crate::format::{
     format_count, format_size, format_timestamp, is_previewable_image, is_previewable_text,
 };
 use crate::model::{ContentSnippet, FileEntry};
+use crate::ui::quick_viewer::can_quick_view;
 use crate::ui::theme::{category_color, Palette};
 use egui::{Color32, Frame, Margin, RichText, Rounding, ScrollArea, Stroke, TextureHandle, Vec2};
 
@@ -22,6 +23,7 @@ pub enum ImagePreviewState {
 /// Ações acionadas a partir do painel lateral de inspeção.
 #[derive(Debug, Clone)]
 pub enum InspectorAction {
+    QuickView,
     Open(String),
     Reveal(String),
     OpenParent(String),
@@ -112,16 +114,44 @@ pub fn show_inspector(
 
     // Botões de ação imediata
     ui.horizontal_wrapped(|ui| {
-        let open_btn = egui::Button::new(
-            RichText::new("Abrir")
-                .size(12.0)
-                .strong()
-                .color(Color32::WHITE),
-        )
-        .fill(palette.accent)
-        .rounding(Rounding::same(6.0));
-        if ui.add(open_btn).clicked() {
-            action = Some(InspectorAction::Open(full_path.clone()));
+        if can_quick_view(&entry.ext_lower, entry.is_dir) {
+            let view_btn = egui::Button::new(
+                RichText::new("Visualizar")
+                    .size(12.0)
+                    .strong()
+                    .color(Color32::WHITE),
+            )
+            .fill(palette.accent)
+            .rounding(Rounding::same(6.0));
+            if ui
+                .add(view_btn)
+                .on_hover_text(
+                    "Abrir instantaneamente no visualizador interno do Burn (Ctrl+P / Espaço)",
+                )
+                .clicked()
+            {
+                action = Some(InspectorAction::QuickView);
+            }
+
+            if ui
+                .button("Abrir no Windows")
+                .on_hover_text("Abrir com o programa padrão do Windows (Enter)")
+                .clicked()
+            {
+                action = Some(InspectorAction::Open(full_path.clone()));
+            }
+        } else {
+            let open_btn = egui::Button::new(
+                RichText::new("Abrir")
+                    .size(12.0)
+                    .strong()
+                    .color(Color32::WHITE),
+            )
+            .fill(palette.accent)
+            .rounding(Rounding::same(6.0));
+            if ui.add(open_btn).clicked() {
+                action = Some(InspectorAction::Open(full_path.clone()));
+            }
         }
 
         if ui.button("Explorer").clicked() {

@@ -4,8 +4,8 @@
 |---|---|
 | **Código do Documento** | `POP-TI-001` |
 | **Título** | Compilação, Implantação, Operação e Manutenção do Aplicativo Burn (`burn.exe`) |
-| **Versão do POP** | `1.1` |
-| **Versão do Software** | `Burn v1.1.0` |
+| **Versão do POP** | `1.2` |
+| **Versão do Software** | `Burn v1.2.0` |
 | **Data de Emissão** | `29/12/2026` |
 | **Periodicidade de Revisão** | Anual ou a cada nova versão `MINOR`/`MAJOR` |
 | **Responsável Técnico** | Equipe de Desenvolvimento / TI |
@@ -94,7 +94,7 @@ Aplica-se a todas as estações de trabalho com **Microsoft Windows 10 ou Window
 2. Digitar o nome ou trecho do arquivo procurado (ex.: `contrato 2026 ext:pdf`).
 3. Utilizar os chips de categoria (**Documentos**, **Planilhas**, **Imagens**, etc.), filtro de **Data** (`Hoje`, `Últimos 7 dias`, `Últimos 30 dias`, `Este ano`), seletor de unidades (`C:`, `D:`, `A:`, `U:`) ou alternar entre **Modo: Lista** e **Modo: Tabela**.
 4. Para pesquisar texto **dentro** dos arquivos (`.sql`, `.log`, `.txt`, `.csv`, código), clicar em **Conteúdo** (ou digitar `conteudo:termo`) e clicar em **Pesquisar Conteúdo**.
-5. Conferir o destaque colorido, a prévia visual (imagens) ou prévia UTF-8 (texto) no painel direito e clicar com o **botão direito** para ações avançadas (**Abrir no VS Code**, **Abrir Terminal na Pasta**, **★ Fixar nos Favoritos**, **Copiar Nome/Pasta**).
+5. Para abrir instantaneamente textos, CSVs, imagens, áudios ou vídeos **sem aguardar aplicativos externos do Windows**, clicar em **Visualizar** (ou pressionar `Ctrl + P` / `Espaço`). Para edição rápida de textos no **Burn Notepad**, alternar para `Modo: Edição` e salvar com `Ctrl + S`. Todas as ações nativas do Windows (`Abrir no Windows`, `Explorer`, `VS Code`, `Terminal`) permanecem disponíveis.
 6. Para gerar relatórios de auditoria ou listagens, clicar em **Exportar ▾** → **Exportar CSV (Excel PT-BR)** ou **Exportar TXT**.
 7. Para ajustar pastas excluídas ou adicionar pastas extras (inclusive compartilhamentos `\\servidor\pasta`), clicar em **Configurações** → **Salvar e Reindexar**.
 8. Caso um arquivo tenha sido criado ou movido há poucos segundos e ainda não conste no índice, pressionar **`F5`** para reindexação rápida.
@@ -152,3 +152,4 @@ Quando houver necessidade de redefinir completamente o índice ou restaurar pref
 |---|---|---|---|
 | `1.0` | `29/12/2026` | Equipe Burn | Emissão inicial do POP para a versão `v1.0.0` do aplicativo Burn. |
 | `1.1` | `29/12/2026` | Equipe Burn | Atualização para `v1.1.0`: modo Tabela, prévia de imagens, busca por conteúdo (Grep), filtro de data, favoritos, histórico, exportação CSV/TXT, ações extras e janela de Configurações. |
+| `1.2` | `30/12/2026` | Equipe Burn | Atualização para `v1.2.0`: Visualizador Integrado Nativo (Burn Notepad, Burn Galeria, Burn Audio Player e Burn Video Player via Windows Media Foundation) e ícone embutido automaticamente no build. |

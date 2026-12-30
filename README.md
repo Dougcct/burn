@@ -7,7 +7,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Linguagem-Rust%20100%25-FF6B35?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 100%" />
   <img src="https://img.shields.io/badge/Plataforma-Windows%2010%2F11%20(.exe)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Windows .exe" />
-  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.1.2-2EA043?style=for-the-badge" alt="Versão 1.1.2" />
+  <img src="https://img.shields.io/badge/Vers%C3%A3o-1.2.0-2EA043?style=for-the-badge" alt="Versão 1.2.0" />
   <img src="https://img.shields.io/badge/Licen%C3%A7a-MIT-blue?style=for-the-badge" alt="Licença MIT" />
 </p>
 
@@ -44,7 +44,8 @@
 - **Busca Paralela Sub-10 ms:** paralelismo adaptativo via `rayon` sobre índice compacto em memória, com ranking inteligente (match exato > nome sem extensão > prefixo > fronteira de palavra > substring > caminho > busca difusa).
 - **Indexação Multi-Thread com Streaming + Cache Binário:** detecta todas as unidades do Windows (`C:\`, `D:\`, `A:\`, USB e rede `U:\`) via Win32 API (`GetLogicalDrives` / `GetDriveTypeW`), exibe resultados em tempo real e persiste um cache binário atômico (`%LOCALAPPDATA%\Burn\index_cache.bin`) para abertura instantânea.
 - **Alta Visibilidade Visual:** destaque colorido Unicode-safe para acentos em português, badges por tipo/extensão, Modo Lista Detalhada e Modo Tabela Compacta a 60 FPS, temas Escuro e Claro, prévia visual de imagens e prévia rápida UTF-8 de código/texto.
-- **Somente Leitura e Privacidade Total:** não altera nem exclui arquivos do usuário e não realiza nenhuma telemetria ou conexão externa.
+- **Visualizador Integrado Nativo (`Visualizar` / `Ctrl+P` / `Espaço`):** abre texto/código/CSV (**Burn Notepad** com edição e `Ctrl+S`), fotos (**Burn Galeria** com zoom, pan, rotação e navegação), músicas (**Burn Audio Player**) e vídeos (**Burn Video Player** com aceleração por hardware via Windows Media Foundation) instantaneamente — sem esperar os apps lentos do Windows, mas preservando todas as ações do Windows!
+- **Somente Leitura por Padrão e Privacidade Total:** não altera nem exclui arquivos automaticamente (edição no Burn Notepad só ocorre quando o usuário ativa o modo Edição e clica em Salvar) e não realiza nenhuma telemetria ou conexão externa.
 
 ---
 
@@ -125,7 +126,20 @@ Clique no botão **`Modo: Lista`** / **`Modo: Tabela`** na barra superior para a
 
 ---
 
-### 3.5 Menu de Contexto (Botão Direito) e Ações Extras
+### 3.5 Visualizador Integrado Nativo (`Visualizar` / `Ctrl+P` / `Espaço`)
+
+Para eliminar a lentidão de abertura dos aplicativos padrão do Windows (Fotos, Bloco de Notas, Media Player), o Burn traz 4 visualizadores nativos integrados acessíveis pelo botão **`Visualizar`** (na linha, no painel lateral ou no botão direito) ou pelos atalhos **`Ctrl + P`** / **`Espaço`**:
+
+- **Burn Notepad** (`.txt`, `.md`, `.sql`, `.csv`, `.tsv`, `.log`, `.json`, `.xml`, `.ini`, código-fonte): leitura instantânea até 4 MB, busca interna no documento, números de linha, controle de fonte, **Tabela CSV** automática e modo **Edição** com salvamento (`Ctrl + S`).
+- **Burn Galeria** (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.ico`): zoom interativo (scroll ou botões), arrastar (pan), rotação `±90°` e navegação **`← Anterior` / `Próxima →`** entre todas as imagens da busca atual.
+- **Burn Audio Player** (`.mp3`, `.wav`, `.flac`, `.m4a`, `.aac`, `.wma`, `.ogg`): reprodução nativa com barra de tempo arrastável, equalizador animado, Volume, Mudo, Velocidade (`0.75x` a `2.0x`) e navegação de playlist.
+- **Burn Video Player** (`.mp4`, `.mov`, `.m4v`, `.wmv`, `.avi`, `.mkv`, `.webm`): reprodução acelerada por hardware via Windows Media Foundation com controles sincronizados no Burn e tela cheia (`F` ou duplo clique).
+
+> **Todas as funções do Windows continuam preservadas:** dentro de qualquer visualizador ou na lista principal, você continua podendo usar **`Abrir no Windows` (`Enter`)**, **`Explorer` (`Ctrl+Enter`)**, **`VS Code`** e **`Terminal`**.
+
+---
+
+### 3.6 Menu de Contexto (Botão Direito) e Ações Extras
 
 Clique com o **botão direito** sobre qualquer resultado (ou use o painel lateral de Detalhes) para acessar todas as ações integradas ao Windows:
 
@@ -168,7 +182,8 @@ Clique em **`Configurações`** no cabeçalho para gerenciar tudo sem precisar e
 | `Ctrl + F` ou `Ctrl + K` | Focar imediatamente na barra de busca |
 | `Esc` | Limpar a busca atual (e cancelar Grep ativo) |
 | `↑` / `↓` | Navegar pelos resultados atualizando a prévia lateral |
-| `Enter` | Abrir o arquivo ou pasta selecionada |
+| `Ctrl + P` ou `Espaço` *(fora da busca)* | Abrir no **Visualizador Integrado** (Notepad, Galeria, Áudio ou Vídeo) |
+| `Enter` | Abrir o arquivo ou pasta no aplicativo padrão do Windows |
 | `Ctrl + Enter` | Mostrar e selecionar o item no Windows Explorer |
 | `Ctrl + Shift + C` | Copiar o caminho completo do item selecionado |
 | `F5` | Forçar reindexação de todas as unidades e pastas ativas |

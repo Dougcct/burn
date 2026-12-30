@@ -4,6 +4,15 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.3.2] - 2026-12-30
+
+### Corrigido
+- **Saída da Tela Cheia no Burn VLC Video Player ([src/media_player.rs](src/media_player.rs)):**
+  - Pressionar **`Esc`** em tela cheia agora **sai da tela cheia** em vez de fechar o player (padrão VLC); só fecha quando já estiver em modo janela.
+  - Adicionado suporte à tecla **`F11`** (além de **`F`**) para alternar tela cheia.
+  - Em tela cheia, mover o mouse para a **borda inferior da tela** exibe automaticamente a barra de controles VLC (incluindo o botão de sair da tela cheia `[ ]`), ocultando novamente após 1,5 s fora da barra.
+  - Rótulo do botão de avanço quadro a quadro atualizado de `+1Q` para **`Frame+`** para maior clareza.
+
 ## [1.3.1] - 2026-12-30
 
 ### Corrigido

@@ -61,8 +61,8 @@ impl QuickViewKind {
         match self {
             Self::Text => "Burn Notepad",
             Self::Image => "Burn Galeria",
-            Self::Audio => "Burn Audio Player",
-            Self::Video => "Burn Video Player",
+            Self::Audio => "Burn Player",
+            Self::Video => "Burn Player",
             Self::Unsupported => "Burn Visualizador",
         }
     }
@@ -292,7 +292,17 @@ impl QuickViewer {
             QuickViewKind::Text | QuickViewKind::Image => [960.0, 640.0],
         };
 
-        let window_title = format!("{} — {}", self.kind.app_title(), self.name);
+        let window_title = if matches!(self.kind, QuickViewKind::Audio | QuickViewKind::Video) {
+            format!(
+                "{} — {} | {} | {}",
+                self.kind.app_title(),
+                self.name,
+                format_size(self.size),
+                self.dir
+            )
+        } else {
+            format!("{} — {}", self.kind.app_title(), self.name)
+        };
 
         egui::Window::new(window_title)
             .id(egui::Id::new("burn_quick_viewer_window"))

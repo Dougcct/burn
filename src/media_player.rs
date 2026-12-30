@@ -474,7 +474,13 @@ mod win_player {
         });
 
         let (parent_hwnd, video_hwnd) = if is_video {
-            match create_unified_vlc_window(&title, &mut win_state) {
+            let size_bytes = std::fs::metadata(&path).ok().map(|m| m.len());
+            let location = path
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let window_title = super::format_video_window_title(&title, size_bytes, &location);
+            match create_unified_vlc_window(&window_title, &mut win_state) {
                 Ok(pair) => pair,
                 Err(err) => {
                     set_error(&snapshot, err);
@@ -890,12 +896,12 @@ mod win_player {
     }
 
     fn create_unified_vlc_window(
-        title: &str,
+        window_title: &str,
         state: &mut WindowState,
     ) -> Result<(HWND, HWND), String> {
         let parent_class = to_wide_null(PARENT_CLASS);
         let child_class = to_wide_null(VIDEO_CHILD_CLASS);
-        let title_wide = to_wide_null(&format!("Burn VLC Player — {title}"));
+        let title_wide = to_wide_null(window_title);
 
         unsafe {
             let hinstance = GetModuleHandleW(PCWSTR::null())
@@ -1872,6 +1878,20 @@ mod win_player {
     }
 }
 
+/// Formata o título exibido na barra superior da janela do Burn Player:
+/// `| Burn Player — <Nome do arquivo> | <Tamanho> | <Local>`
+pub fn format_video_window_title(name: &str, size_bytes: Option<u64>, location: &str) -> String {
+    let size_part = size_bytes
+        .map(crate::format::format_size)
+        .unwrap_or_else(|| "—".to_string());
+    let loc_trimmed = location.trim();
+    if loc_trimmed.is_empty() {
+        format!("| Burn Player — {name} | {size_part}")
+    } else {
+        format!("| Burn Player — {name} | {size_part} | {loc_trimmed}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1882,6 +1902,22 @@ mod tests {
         assert_eq!(format_duration(65.0), "01:05");
         assert_eq!(format_duration(3661.0), "01:01:01");
         assert_eq!(format_duration(-5.0), "00:00");
+    }
+
+    #[test]
+    fn formats_video_window_title_with_size_and_location() {
+        assert_eq!(
+            format_video_window_title(
+                "SDRSampleAccessibility.mkv",
+                Some(1_572_864),
+                r"D:\Videos\Testes"
+            ),
+            r"| Burn Player — SDRSampleAccessibility.mkv | 1,5 MB | D:\Videos\Testes"
+        );
+        assert_eq!(
+            format_video_window_title("clipe.mp4", None, ""),
+            "| Burn Player — clipe.mp4 | —"
+        );
     }
 
     #[test]

@@ -1026,7 +1026,7 @@ impl eframe::App for BurnApp {
                         } else if let Some(video_name) = &active_video_name {
                             if ui
                                 .small_button("Fechar")
-                                .on_hover_text("Fechar o Burn VLC Video Player")
+                                .on_hover_text("Fechar o Burn Player")
                                 .clicked()
                             {
                                 close_active_video = true;

@@ -12,6 +12,7 @@ pub mod drives;
 pub mod export;
 pub mod format;
 pub mod indexer;
+pub mod media_player;
 pub mod model;
 pub mod query;
 pub mod search;

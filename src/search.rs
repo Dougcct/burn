@@ -40,7 +40,7 @@ impl Default for SearchOptions {
             date_filter: DateFilter::Any,
             now_secs,
             enabled_drives: Vec::new(),
-            sort: SortOrder::Relevance,
+            sort: SortOrder::ModifiedDesc,
             max_results: 2_500,
         }
     }
@@ -95,13 +95,41 @@ pub fn execute_search(
     let total_matched = matches.len();
 
     match options.sort {
-        SortOrder::Relevance => {
+        SortOrder::ModifiedDesc => {
             matches.sort_unstable_by(|a, b| {
-                b.score.cmp(&a.score).then_with(|| {
-                    entries[a.entry_index]
-                        .name_lower
-                        .cmp(&entries[b.entry_index].name_lower)
-                })
+                entries[b.entry_index]
+                    .modified_secs
+                    .cmp(&entries[a.entry_index].modified_secs)
+                    .then_with(|| b.score.cmp(&a.score))
+            });
+        }
+        SortOrder::ModifiedAsc => {
+            matches.sort_unstable_by(|a, b| {
+                entries[a.entry_index]
+                    .modified_secs
+                    .cmp(&entries[b.entry_index].modified_secs)
+                    .then_with(|| b.score.cmp(&a.score))
+            });
+        }
+        SortOrder::TypeAsc => {
+            matches.sort_unstable_by(|a, b| {
+                let ea = &entries[a.entry_index];
+                let eb = &entries[b.entry_index];
+                ea.is_dir
+                    .cmp(&eb.is_dir)
+                    .reverse()
+                    .then_with(|| ea.ext_lower.cmp(&eb.ext_lower))
+                    .then_with(|| eb.modified_secs.cmp(&ea.modified_secs))
+            });
+        }
+        SortOrder::TypeDesc => {
+            matches.sort_unstable_by(|a, b| {
+                let ea = &entries[a.entry_index];
+                let eb = &entries[b.entry_index];
+                ea.is_dir
+                    .cmp(&eb.is_dir)
+                    .then_with(|| eb.ext_lower.cmp(&ea.ext_lower))
+                    .then_with(|| eb.modified_secs.cmp(&ea.modified_secs))
             });
         }
         SortOrder::NameAsc => {
@@ -118,6 +146,20 @@ pub fn execute_search(
                     .cmp(&entries[a.entry_index].name_lower)
             });
         }
+        SortOrder::PathAsc => {
+            matches.sort_unstable_by(|a, b| {
+                entries[a.entry_index]
+                    .path_lower
+                    .cmp(&entries[b.entry_index].path_lower)
+            });
+        }
+        SortOrder::PathDesc => {
+            matches.sort_unstable_by(|a, b| {
+                entries[b.entry_index]
+                    .path_lower
+                    .cmp(&entries[a.entry_index].path_lower)
+            });
+        }
         SortOrder::SizeDesc => {
             matches.sort_unstable_by(|a, b| {
                 entries[b.entry_index]
@@ -126,12 +168,21 @@ pub fn execute_search(
                     .then_with(|| b.score.cmp(&a.score))
             });
         }
-        SortOrder::ModifiedDesc => {
+        SortOrder::SizeAsc => {
             matches.sort_unstable_by(|a, b| {
-                entries[b.entry_index]
-                    .modified_secs
-                    .cmp(&entries[a.entry_index].modified_secs)
+                entries[a.entry_index]
+                    .size
+                    .cmp(&entries[b.entry_index].size)
                     .then_with(|| b.score.cmp(&a.score))
+            });
+        }
+        SortOrder::Relevance => {
+            matches.sort_unstable_by(|a, b| {
+                b.score.cmp(&a.score).then_with(|| {
+                    entries[a.entry_index]
+                        .name_lower
+                        .cmp(&entries[b.entry_index].name_lower)
+                })
             });
         }
     }
@@ -401,7 +452,11 @@ mod tests {
     fn ranks_exact_stem_and_prefix_above_substring() {
         let entries = sample_entries();
         let query = ParsedQuery::parse("relatorio");
-        let resp = execute_search(&entries, &query, &SearchOptions::default());
+        let opts = SearchOptions {
+            sort: SortOrder::Relevance,
+            ..Default::default()
+        };
+        let resp = execute_search(&entries, &query, &opts);
 
         assert_eq!(resp.total_matched, 3);
         assert_eq!(entries[resp.matches[0].entry_index].name, "relatorio.pdf");
@@ -413,6 +468,53 @@ mod tests {
             entries[resp.matches[2].entry_index].name,
             "backup_relatorio_antigo.zip"
         );
+    }
+
+    #[test]
+    fn defaults_to_most_recently_modified_and_sorts_by_type_path_size() {
+        let entries = sample_entries();
+        let empty = ParsedQuery::parse("");
+
+        // Padrão: mais recentes primeiro
+        let default_resp = execute_search(&entries, &empty, &SearchOptions::default());
+        assert_eq!(
+            entries[default_resp.matches[0].entry_index].name,
+            "Orçamento_Ações_2026.docx"
+        );
+
+        // Por tipo (extensão A-Z): docx -> pdf -> xlsx -> zip
+        let by_type = execute_search(
+            &entries,
+            &empty,
+            &SearchOptions {
+                sort: SortOrder::TypeAsc,
+                ..Default::default()
+            },
+        );
+        assert_eq!(entries[by_type.matches[0].entry_index].ext_lower, "docx");
+        assert_eq!(entries[by_type.matches[3].entry_index].ext_lower, "zip");
+
+        // Por caminho (A-Z): C:\Backups primeiro
+        let by_path = execute_search(
+            &entries,
+            &empty,
+            &SearchOptions {
+                sort: SortOrder::PathAsc,
+                ..Default::default()
+            },
+        );
+        assert_eq!(entries[by_path.matches[0].entry_index].dir, "C:\\Backups");
+
+        // Por tamanho crescente: 80 KB primeiro
+        let by_size_asc = execute_search(
+            &entries,
+            &empty,
+            &SearchOptions {
+                sort: SortOrder::SizeAsc,
+                ..Default::default()
+            },
+        );
+        assert_eq!(entries[by_size_asc.matches[0].entry_index].size, 80_000);
     }
 
     #[test]

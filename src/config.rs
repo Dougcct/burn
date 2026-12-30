@@ -1,6 +1,6 @@
 //! Persistencia de configuracoes do usuario em `%LOCALAPPDATA%\Burn\config.json`.
 
-use crate::model::{FileEntry, PinnedItem, ViewMode};
+use crate::model::{FileEntry, PinnedItem, SortOrder, ViewMode};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -18,6 +18,8 @@ pub struct AppConfig {
     pub show_inspector: bool,
     /// Modo de exibicao dos resultados (`Detailed` ou `CompactTable`).
     pub view_mode: ViewMode,
+    /// Ordem de exibicao preferida pelo usuario (padrao: mais recentes modificados).
+    pub sort_order: SortOrder,
     /// Inclui arquivos/pastas ocultos e de sistema na indexacao (padrao: `false`).
     pub include_hidden: bool,
     /// Inclui unidades de rede mapeadas (ex.: `U:\`) na indexacao padrao (padrao: `false`).
@@ -40,6 +42,7 @@ impl Default for AppConfig {
             dark_mode: true,
             show_inspector: true,
             view_mode: ViewMode::Detailed,
+            sort_order: SortOrder::ModifiedDesc,
             include_hidden: false,
             include_network_drives: false,
             excluded_dirs: default_excluded_dirs(),

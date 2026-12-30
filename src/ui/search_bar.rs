@@ -362,7 +362,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, props: SearchBarProps<'_>) -> SearchBa
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::ComboBox::from_id_salt("burn_sort_order")
                 .selected_text(props.sort.label())
-                .width(126.0)
+                .width(158.0)
                 .show_ui(ui, |ui| {
                     for &order in SortOrder::all() {
                         if ui

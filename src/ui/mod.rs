@@ -114,6 +114,7 @@ impl BurnApp {
         };
 
         let show_favorites_bar = !config.favorites.is_empty();
+        let initial_sort = config.sort_order;
 
         let mut app = Self {
             config,
@@ -126,7 +127,7 @@ impl BurnApp {
             parsed_query: ParsedQuery::default(),
             category: FileCategory::All,
             date_filter: DateFilter::Any,
-            sort: SortOrder::Relevance,
+            sort: initial_sort,
             matches: Vec::new(),
             total_matched: 0,
             last_search_ms: 0.0,
@@ -869,6 +870,10 @@ impl eframe::App for BurnApp {
 
                 if events.query_changed || events.filters_changed {
                     self.search_dirty = true;
+                    if self.config.sort_order != self.sort {
+                        self.config.sort_order = self.sort;
+                        let _ = self.config.save();
+                    }
                     if self.content_mode_active && self.content_query_text.trim().is_empty() {
                         self.clear_content_search();
                     }
@@ -1123,6 +1128,7 @@ impl eframe::App for BurnApp {
                         highlight_tokens: &highlight_tokens,
                         selected_pos: self.selected_pos,
                         view_mode: self.config.view_mode,
+                        current_sort: self.sort,
                         favorites_lookup: &fav_checker,
                         palette,
                         is_indexing: self.indexer.is_some(),
@@ -1163,6 +1169,12 @@ impl eframe::App for BurnApp {
                     self.execute_copy_text(ctx, d, "Caminho da pasta copiado!")
                 }
                 RowAction::ToggleFavorite(entry_idx) => self.execute_toggle_favorite(entry_idx),
+                RowAction::ChangeSort(new_sort) => {
+                    self.sort = new_sort;
+                    self.config.sort_order = new_sort;
+                    let _ = self.config.save();
+                    self.search_dirty = true;
+                }
             }
         }
     }

@@ -350,41 +350,68 @@ fn extract_drive_letter(dir: &str) -> char {
     }
 }
 
-/// Criterio de ordenacao dos resultados na tela.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Critério de ordenação dos resultados na tela.
+///
+/// O padrão do Burn é `ModifiedDesc` (mais recentemente modificados primeiro).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortOrder {
-    /// Maior relevancia textual primeiro.
-    Relevance,
-    /// Ordem alfabetica crescente (A-Z).
+    /// Modificados mais recentemente primeiro (padrão).
+    #[default]
+    ModifiedDesc,
+    /// Modificados mais antigamente primeiro.
+    ModifiedAsc,
+    /// Agrupado por tipo / extensão (A-Z).
+    TypeAsc,
+    /// Agrupado por tipo / extensão (Z-A).
+    TypeDesc,
+    /// Ordem alfabética crescente pelo nome (A-Z).
     NameAsc,
-    /// Ordem alfabetica decrescente (Z-A).
+    /// Ordem alfabética decrescente pelo nome (Z-A).
     NameDesc,
+    /// Ordem alfabética crescente pelo caminho completo (A-Z).
+    PathAsc,
+    /// Ordem alfabética decrescente pelo caminho completo (Z-A).
+    PathDesc,
     /// Maiores arquivos primeiro.
     SizeDesc,
-    /// Modificados mais recentemente primeiro.
-    ModifiedDesc,
+    /// Menores arquivos primeiro.
+    SizeAsc,
+    /// Maior relevância textual primeiro.
+    Relevance,
 }
 
 impl SortOrder {
-    /// Rotulo amigavel em portugues (PT-BR).
+    /// Rótulo amigável em português (PT-BR).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Relevance => "Relevância",
+            Self::ModifiedDesc => "Modificado (Recentes)",
+            Self::ModifiedAsc => "Modificado (Antigos)",
+            Self::TypeAsc => "Tipo (A-Z)",
+            Self::TypeDesc => "Tipo (Z-A)",
             Self::NameAsc => "Nome (A-Z)",
             Self::NameDesc => "Nome (Z-A)",
-            Self::SizeDesc => "Maior tamanho",
-            Self::ModifiedDesc => "Mais recentes",
+            Self::PathAsc => "Caminho (A-Z)",
+            Self::PathDesc => "Caminho (Z-A)",
+            Self::SizeDesc => "Tamanho (Maiores)",
+            Self::SizeAsc => "Tamanho (Menores)",
+            Self::Relevance => "Relevância",
         }
     }
 
-    /// Todas as opcoes disponiveis de ordenacao.
+    /// Todas as opções disponíveis de ordenação.
     pub fn all() -> &'static [Self] {
         &[
-            Self::Relevance,
+            Self::ModifiedDesc,
+            Self::ModifiedAsc,
+            Self::TypeAsc,
+            Self::TypeDesc,
             Self::NameAsc,
             Self::NameDesc,
+            Self::PathAsc,
+            Self::PathDesc,
             Self::SizeDesc,
-            Self::ModifiedDesc,
+            Self::SizeAsc,
+            Self::Relevance,
         ]
     }
 }

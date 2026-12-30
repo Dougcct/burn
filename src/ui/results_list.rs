@@ -5,7 +5,7 @@
 //! Ambos os modos incluem menu de contexto completo no botão direito.
 
 use crate::format::{format_size, format_timestamp};
-use crate::model::{ContentSnippet, FileEntry, SearchMatch, ViewMode};
+use crate::model::{ContentSnippet, FileEntry, SearchMatch, SortOrder, ViewMode};
 use crate::search::compute_highlight_mask;
 use crate::ui::quick_viewer::can_quick_view;
 use crate::ui::theme::{build_highlighted_job, category_color, Palette};
@@ -41,6 +41,8 @@ pub enum RowAction {
     CopyParentDir(String),
     /// Fixa ou remove o item dos favoritos (★).
     ToggleFavorite(usize),
+    /// Altera a ordenação ao clicar no cabeçalho de uma coluna da tabela.
+    ChangeSort(SortOrder),
 }
 
 /// Parâmetros de renderização da área central de resultados.
@@ -51,6 +53,7 @@ pub struct ResultsListProps<'a> {
     pub highlight_tokens: &'a [String],
     pub selected_pos: Option<usize>,
     pub view_mode: ViewMode,
+    pub current_sort: SortOrder,
     pub favorites_lookup: &'a dyn Fn(&str) -> bool,
     pub palette: Palette,
     pub is_indexing: bool,
@@ -160,7 +163,11 @@ fn show_detailed_list(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                     action = Some(RowAction::Select(pos));
                 }
                 if response.double_clicked() {
-                    action = Some(RowAction::Open(full_path.clone()));
+                    if can_quick_view(&entry.ext_lower, entry.is_dir) {
+                        action = Some(RowAction::QuickView(m.entry_index));
+                    } else {
+                        action = Some(RowAction::Open(full_path.clone()));
+                    }
                 }
                 attach_context_menu(&response, entry, m.entry_index, &full_path, is_fav, &mut action);
 
@@ -357,7 +364,9 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
     let full_width = ui.available_width();
     let content_width = (full_width - scrollbar_reserve).max(420.0);
 
-    // Cabeçalho fixo ocupando 100% da largura, com rótulos exatamente sobre cada coluna
+    let mut action: Option<RowAction> = None;
+
+    // Cabeçalho fixo clicável ocupando 100% da largura (ordena por Tipo, Nome, Caminho, Tamanho ou Modificado)
     let (hdr_rect, _) = ui.allocate_exact_size(Vec2::new(full_width, 28.0), Sense::hover());
     ui.painter()
         .rect_filled(hdr_rect, Rounding::same(6.0), p.bg_panel);
@@ -365,14 +374,79 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
         .rect_stroke(hdr_rect, Rounding::same(6.0), Stroke::new(1.0_f32, p.border));
 
     let hdr_cols = TableColumns::compute(hdr_rect.left() + 8.0, hdr_rect.left() + content_width - 8.0);
-    let hdr_y = hdr_rect.center().y;
     let hdr_font = egui::FontId::proportional(10.5);
+    let sort = props.current_sort;
 
-    paint_header_label(ui, "TIPO", hdr_cols.badge, hdr_y, egui::Align2::LEFT_CENTER, hdr_font.clone(), p);
-    paint_header_label(ui, "NOME", hdr_cols.name, hdr_y, egui::Align2::LEFT_CENTER, hdr_font.clone(), p);
-    paint_header_label(ui, "CAMINHO", hdr_cols.dir, hdr_y, egui::Align2::LEFT_CENTER, hdr_font.clone(), p);
-    paint_header_label(ui, "TAMANHO", hdr_cols.size, hdr_y, egui::Align2::RIGHT_CENTER, hdr_font.clone(), p);
-    paint_header_label(ui, "MODIFICADO", hdr_cols.date, hdr_y, egui::Align2::RIGHT_CENTER, hdr_font, p);
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        hdr_cols.badge,
+        "TIPO",
+        egui::Align2::LEFT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::TypeAsc,
+        SortOrder::TypeDesc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        hdr_cols.name,
+        "NOME",
+        egui::Align2::LEFT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::NameAsc,
+        SortOrder::NameDesc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        hdr_cols.dir,
+        "CAMINHO",
+        egui::Align2::LEFT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::PathAsc,
+        SortOrder::PathDesc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        hdr_cols.size,
+        "TAMANHO",
+        egui::Align2::RIGHT_CENTER,
+        hdr_font.clone(),
+        sort,
+        SortOrder::SizeDesc,
+        SortOrder::SizeAsc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
+    if let Some(next_sort) = interactive_header_col(
+        ui,
+        hdr_rect,
+        hdr_cols.date,
+        "MODIFICADO",
+        egui::Align2::RIGHT_CENTER,
+        hdr_font,
+        sort,
+        SortOrder::ModifiedDesc,
+        SortOrder::ModifiedAsc,
+        p,
+    ) {
+        action = Some(RowAction::ChangeSort(next_sort));
+    }
 
     // Divisores verticais sutis no cabeçalho
     for &sep_x in &[
@@ -391,8 +465,6 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
     }
 
     ui.add_space(3.0);
-
-    let mut action: Option<RowAction> = None;
 
     ScrollArea::vertical()
         .id_salt("burn_results_scroll_table")
@@ -422,7 +494,11 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
                     action = Some(RowAction::Select(pos));
                 }
                 if response.double_clicked() {
-                    action = Some(RowAction::Open(full_path.clone()));
+                    if can_quick_view(&entry.ext_lower, entry.is_dir) {
+                        action = Some(RowAction::QuickView(m.entry_index));
+                    } else {
+                        action = Some(RowAction::Open(full_path.clone()));
+                    }
                 }
                 attach_context_menu(
                     &response,
@@ -519,21 +595,68 @@ fn show_compact_table(ui: &mut egui::Ui, props: ResultsListProps<'_>) -> Option<
     action
 }
 
-fn paint_header_label(
-    ui: &egui::Ui,
-    title: &str,
+#[allow(clippy::too_many_arguments)]
+fn interactive_header_col(
+    ui: &mut egui::Ui,
+    hdr_rect: egui::Rect,
     col: (f32, f32),
-    center_y: f32,
+    title: &str,
     align: egui::Align2,
     font: egui::FontId,
+    current: SortOrder,
+    primary: SortOrder,
+    secondary: SortOrder,
     palette: Palette,
-) {
+) -> Option<SortOrder> {
+    let cell_rect = egui::Rect::from_min_max(
+        egui::pos2(col.0 - 2.0, hdr_rect.top() + 2.0),
+        egui::pos2(col.1 + 2.0, hdr_rect.bottom() - 2.0),
+    );
+    let resp = ui
+        .interact(cell_rect, ui.id().with(title), Sense::click())
+        .on_hover_text(format!("Clique para ordenar por {title}"));
+
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(cell_rect, Rounding::same(4.0), palette.bg_row_hover);
+    }
+
+    let is_primary = current == primary;
+    let is_secondary = current == secondary;
+    let label = if is_primary {
+        match primary {
+            SortOrder::ModifiedDesc | SortOrder::SizeDesc => format!("{title} v"),
+            _ => format!("{title} ^"),
+        }
+    } else if is_secondary {
+        match secondary {
+            SortOrder::ModifiedAsc | SortOrder::SizeAsc => format!("{title} ^"),
+            _ => format!("{title} v"),
+        }
+    } else {
+        title.to_string()
+    };
+
+    let color = if is_primary || is_secondary {
+        palette.accent
+    } else if resp.hovered() {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
+
     let x = match align {
         egui::Align2::RIGHT_CENTER => col.1,
         _ => col.0,
     };
     ui.painter()
-        .text(egui::pos2(x, center_y), align, title, font, palette.text_muted);
+        .text(egui::pos2(x, hdr_rect.center().y), align, label, font, color);
+
+    if resp.clicked() {
+        Some(if is_primary { secondary } else { primary })
+    } else {
+        None
+    }
 }
 
 fn paint_badge_in_rect(ui: &egui::Ui, entry: &FileEntry, badge_rect: egui::Rect) {
@@ -597,13 +720,16 @@ fn attach_context_menu(
 ) {
     response.context_menu(|ui| {
         if can_quick_view(&entry.ext_lower, entry.is_dir) {
-            if ui.button("Visualizar no Burn (Ctrl+P)").clicked() {
+            if ui.button("Visualizar no Burn (Duplo clique / Ctrl+P)").clicked() {
                 *action = Some(RowAction::QuickView(entry_index));
                 ui.close_menu();
             }
             ui.separator();
         }
-        if ui.button("Abrir no Windows (Enter)").clicked() {
+        if ui
+            .button("Visualizar com o padrão do Sistema (Enter)")
+            .clicked()
+        {
             *action = Some(RowAction::Open(full_path.to_string()));
             ui.close_menu();
         }

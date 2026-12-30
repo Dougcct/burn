@@ -4,6 +4,15 @@ Todas as alterações relevantes do projeto **Burn** serão documentadas neste a
 
 O formato segue o padrão [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e este projeto adota o [Versionamento Semântico (SemVer 2.0.0)](https://semver.org/lang/pt-BR/).
 
+## [1.2.0] - 2026-12-30
+
+### Adicionado
+- **Visualizador Integrado Nativo (`Quick View` — botão `Visualizar` / `Ctrl+P` / `Espaço`):** abre arquivos instantaneamente dentro do Burn sem esperar a inicialização lenta dos aplicativos externos do Windows, preservando todas as ações nativas do Windows (`Abrir no Windows`, `Explorer`, `VS Code`, `Terminal`).
+  - **Burn Notepad (`src/ui/quick_viewer.rs`):** leitor/editor de texto e código (até 4 MB) com números de linha, controle de fonte (`A-`/`A+`), quebra de linha, busca interna com contagem, modo **Tabela CSV/TSV** e modo **Edição** com salvamento (`Ctrl+S`).
+  - **Burn Galeria (`src/ui/quick_viewer.rs`):** visualizador de imagens em alta resolução (`PNG`, `JPG`, `JPEG`, `WEBP`, `BMP`, `GIF`, `ICO`) com zoom via scroll/botões, arrastar (pan), rotação ±90° e navegação **Anterior/Próxima** (`←`/`→`) entre todas as imagens encontradas.
+  - **Burn Audio Player (`src/media_player.rs`):** reprodutor nativo de áudio (`MP3`, `WAV`, `FLAC`, `M4A`, `AAC`, `WMA`, `OGG`) via Windows Media Foundation (`IMFPMediaPlayer` em Rust puro) com barra de tempo clicável, Play/Pause (`Espaço`), Stop, Volume, Mudo, Velocidade (`0.75x` a `2.0x`), equalizador visual animado e navegação entre faixas.
+  - **Burn Video Player (`src/media_player.rs`):** reprodução acelerada por hardware (`MP4`, `MOV`, `M4V`, `WMV`, `AVI`, `MKV`, `WEBM`) em janela nativa instantânea (~40 ms) com controles sincronizados no Burn, tela cheia (`F` ou duplo clique), velocidade e fallback de 1 clique para o aplicativo padrão do Windows caso algum codec raro não esteja instalado.
+
 ## [1.1.2] - 2026-12-30
 
 ### Corrigido
